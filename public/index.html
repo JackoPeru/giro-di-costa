@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#122a34">
+  <title>Giro di Costa</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/shell.mjs"></script>
+  <link rel="icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAABLSURBVFhH7c6xCQAgDETRjOAalo7lju4WsT2CaBMRfvGbg4NnpTZ/memQHYD/AT76cfpdAQAAAACAEKDHXfq9DQAAAAAAhIDMAACYUMZGPvnyTnEAAAAASUVORK5CYII=">
+</head>
+<body>
+  <canvas id="world" aria-label="Circuito di Giro di Costa"></canvas>
+  <div id="hud" aria-live="off"></div>
+  <main id="lobby" class="lobby">
+    <div class="topbar">
+      <span class="wordmark"><span class="checker" aria-hidden="true"></span> GIRO DI COSTA</span>
+      <button class="ghost" id="fullscreen" type="button">Schermo intero</button>
+    </div>
+    <div class="lobby-grid">
+      <section class="intro">
+        <p class="track-name"><span></span> <strong id="trackTitle">BAIA DEL SOLE</strong></p>
+        <h1>GIRO<span>DI COSTA</span></h1>
+        <p class="tagline">Il tuo telefono è il volante.</p>
+        <div class="settings">
+          <label id="trackChoice" hidden>Tracciato<select id="course"></select></label>
+          <label>Posti in gara<select id="slots">
+            <option>4</option><option>5</option><option>6</option><option>7</option><option>8</option>
+          </select></label>
+          <label>Grafica<select id="quality">
+            <option value="auto" selected>Automatica</option>
+            <option value="eco">Leggera</option>
+            <option value="balanced">Bilanciata</option>
+            <option value="high">Alta</option>
+          </select></label>
+        </div>
+        <div class="lobby-actions">
+          <button id="race" class="primary" type="button" disabled>Inizia gara <span aria-hidden="true">→</span></button>
+          <button id="demo" class="ghost" type="button" disabled>Prova con tastiera</button>
+        </div>
+        <p class="small" id="lobbyStatus" role="status">Apertura sala…</p>
+      </section>
+      <section class="pit" aria-labelledby="joinTitle">
+        <div class="pit-heading">
+          <h2 id="joinTitle">Collega i telefoni</h2>
+          <span id="readyCount" class="count">0 / 4</span>
+        </div>
+        <div class="pairing">
+          <img id="qr" alt="QR per collegare il telefono" width="146" height="146">
+          <div class="pairing-details">
+            <p>Stesso Wi-Fi del PC. Inquadra il QR e attiva il volante. In gara fai un <strong>doppio tocco su Derapare</strong> da dritto per usare l’oggetto.</p>
+            <label for="network">Rete locale</label>
+            <select id="network" aria-label="Rete locale" disabled></select>
+            <a id="manual" target="_blank" rel="noopener" hidden>Apri sul telefono</a>
+          </div>
+        </div>
+        <details class="cert">
+          <summary>Impronta del certificato</summary>
+          <code id="fingerprint"></code>
+        </details>
+        <ul id="drivers" class="drivers" aria-label="Posti in gara"></ul>
+      </section>
+    </div>
+  </main>
+
+  <button type="button" class="race-exit ghost" id="raceExit" hidden title="Menu gara (Esc)">Menu</button>
+  <section class="overlay" id="pause" hidden aria-labelledby="pauseTitle">
+    <div class="dialog">
+      <h2 id="pauseTitle">Menu gara</h2>
+      <p>La gara continua anche con il menu aperto.</p>
+      <button type="button" class="primary" id="stay">Torna in pista</button>
+      <button type="button" class="ghost" id="leave">Torna alla sala</button>
+    </div>
+  </section>
+  <section class="overlay" id="results" hidden aria-labelledby="finishTitle">
+    <div class="dialog">
+      <p class="track-name" id="finishTrack">BAIA DEL SOLE</p>
+      <h2 id="finishTitle">Gara conclusa</h2>
+      <ol class="standings" id="standings"></ol>
+      <button type="button" class="primary" id="again">Torna alla sala <span aria-hidden="true">↗</span></button>
+    </div>
+  </section>
+  <noscript>Attiva JavaScript per giocare a Giro di Costa.</noscript>
+</body>
+</html>
+
+
+

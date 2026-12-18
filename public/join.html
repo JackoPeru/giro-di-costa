@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#122a34">
+  <title>Collega il telefono · Giro di Costa</title>
+  <link rel="stylesheet" href="/controller.css">
+  <link rel="icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAABLSURBVFhH7c6xCQAgDETRjOAalo7lju4WsT2CaBMRfvGbg4NnpTZ/memQHYD/AT76cfpdAQAAAACAEKDHXfq9DQAAAAAAhIDMAACYUMZGPvnyTnEAAAAASUVORK5CYII=">
+</head>
+<body>
+  <main class="setup join">
+    <span class="mark">GIRO DI COSTA</span>
+    <h1>Collega il volante</h1>
+    <p>Per usare i sensori il browser richiede HTTPS. Abilita il certificato del portatile una volta per telefono.</p>
+    <details>
+      <summary>iPhone · Safari</summary>
+      <ol>
+        <li><a href="/giro-di-costa.mobileconfig?k={{key}}">Scarica il profilo</a> da Safari.</li>
+        <li>Apri Impostazioni › Profilo scaricato e installa Giro di Costa LAN.</li>
+        <li>Apri Impostazioni › Generali › Info › Impostazioni attendibilità certificati. Attiva l’attendibilità per Giro di Costa LAN.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>Android · Chrome</summary>
+      <ol>
+        <li><a href="/giro-di-costa.cer?k={{key}}">Scarica il certificato</a>.</li>
+        <li>Cerca «Installa un certificato» nelle Impostazioni. Scegli «Certificato CA» e seleziona il file scaricato.</li>
+      </ol>
+    </details>
+    <a class="action" href="{{controller}}">Apri il volante</a>
+    <p class="note">Hai già configurato questo portatile? Apri subito il volante.</p>
+    <details class="note">
+      <summary>Impronta del certificato</summary>
+      Verifica che coincida con quella nella lobby.
+      <code>{{fingerprint}}</code>
+    </details>
+  </main>
+</body>
+</html>
+

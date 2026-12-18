@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#122a34">
+  <title>Volante · Giro di Costa</title>
+  <link rel="stylesheet" href="/controller.css">
+  <script type="module" src="/controller.mjs"></script>
+  <link rel="icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAABLSURBVFhH7c6xCQAgDETRjOAalo7lju4WsT2CaBMRfvGbg4NnpTZ/memQHYD/AT76cfpdAQAAAACAEKDHXfq9DQAAAAAAhIDMAACYUMZGPvnyTnEAAAAASUVORK5CYII=">
+</head>
+<body>
+  <main class="setup" id="setup">
+    <span class="mark">GIRO DI COSTA</span>
+    <h1>Il tuo volante</h1>
+    <div class="wheel-guide" aria-hidden="true"><span>↶</span><i></i><span>↷</span></div>
+    <p>Gira il telefono in orizzontale, con un lato lungo in alto. Tienilo dritto con due mani, schermo verso di te, poi attiva il volante.</p>
+    <label for="name">Nome pilota</label>
+    <input id="name" maxlength="16" autocomplete="nickname" placeholder="Il tuo nome">
+    <button id="activate" type="button" disabled>Attiva il volante</button>
+    <p id="message" role="status">Connessione alla sala…</p>
+  </main>
+  <main class="controls" id="controls" hidden aria-label="Volante">
+    <button type="button" id="drift"><span aria-hidden="true">❯❯</span>Derapare</button>
+    <button type="button" id="gas"><span aria-hidden="true">▲</span>Accelerare</button>
+    <div id="wheelStatus" class="wheel-status" role="status" hidden></div>
+    <span class="visually-hidden">Ruota il telefono per curvare.</span>
+  </main>
+</body>
+</html>
+

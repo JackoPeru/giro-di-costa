@@ -1,0 +1,12 @@
+/node_modules/
+/.lan/
+/runtime/
+/.env
+/.env.*
+*.log
+*.pem
+*.pfx
+*.p12
+*.zip
+Thumbs.db
+.DS_Store
