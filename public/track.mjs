@@ -1,5 +1,6 @@
 // Closed coastal road, sampled by distance so physics and rendering share one line.
 import {COURSES,sampleCourse} from './courses.mjs';
+import {normalizeLoadout, vehicleStats} from './garage.mjs';
 
 export const COUNTDOWN = 3;
 export let HALF_WIDTH, LAPS, TRACK_LENGTH, CURRENT_COURSE;
@@ -42,6 +43,8 @@ export function trackAt(s, out = {}) {
 const road = {}, ahead = {}, farther = {};
 const CORNER_FORCE = 0.30;
 const CURVE_ASSIST = .05, CRUISE = 38, BOOST_DECAY = 9;
+// Turbo: il Razzo di serie (velocità 1,025) arriva a 200 km/h; gli altri restano sotto.
+const BOOST_SPEED = 200 / (3.6 * 1.025);
 export const EDGE_MARGIN = .55;
 const MAX_TURN_RATIO = .84;
 const DRIFT_BASE = .34, DRIFT_GAIN = .66, DRIFT_AUTHORITY = 1.18, DRIFT_RESPONSE = 5.6;
@@ -156,8 +159,10 @@ export function createRace(slots) {
   const racers = slots.map((slot, index) => {
     if (!slot || slot.id == null || ids.has(slot.id)) throw new TypeError('ID pilota mancante o duplicato');
     ids.add(slot.id);
+    const loadout = normalizeLoadout(slot.loadout);
     return {
       id: slot.id, name: String(slot.name ?? 'Pilota'), color: slot.color || '#ff735e', bot: !!slot.bot, index,
+      loadout, stats: vehicleStats(loadout), lapIndex: null, lapStart: null, bestLap: null,
       s: -2.8 - Math.floor(index / 2) * 3.2, offset: index % 2 ? 2.15 : -2.15,
       speed: 0, lateral: 0, steer: 0, drifting: false, driftDir: 0, driftBlend: 0, slip: 0, charge: 0, boost: 0, wallCooldown: 0,
       item: null, itemAge: 0, star: 0, shield: 0, slowed: 0, spin: 0,
@@ -182,10 +187,11 @@ function drive(r, dt, input) {
     trackAt(r.s + 25, farther);
     const curve = ahead.curvature * 0.65 + farther.curvature * 0.35;
     const line = clamp(curve * 110, -4.5, 4.5) + 1.1 * Math.sin(r.s * 0.012 + r.index * 2.1);
-    const want = ((line - r.offset) * 3.0 - r.lateral * 0.75 + turnForce(road.curvature, r.speed)) / authority(r.speed);
+    const want = ((line - r.offset) * 3.0 - r.lateral * 0.75 + turnForce(road.curvature, r.speed)) /
+      (authority(r.speed) * r.stats.steering);
     if (r.drifting) {
       const dir = r.driftDir || Math.sign(want) || 1;
-      steerInput = dir * clamp((want / (DRIFT_AUTHORITY * dir) - DRIFT_BASE) / DRIFT_GAIN, -1, 1);
+      steerInput = dir * clamp((want / (DRIFT_AUTHORITY * dir * r.stats.drift) - DRIFT_BASE) / DRIFT_GAIN, -1, 1);
       drift = r.finishTime === null && Math.abs(curve) > .012 && want * dir > 0;
     } else {
       steerInput = clamp(want, -1, 1);
@@ -206,7 +212,7 @@ function drive(r, dt, input) {
   }
   r.steer += (steerInput - r.steer) * Math.min(1, dt * 10);
   if (r.drifting && (!drift || r.speed < 6)) {
-    if (!drift && r.charge >= DRIFT_MIN) r.boost = Math.max(r.boost, BOOST_MIN + r.charge * BOOST_GAIN);
+    if (!drift && r.charge >= DRIFT_MIN) r.boost = Math.max(r.boost, (BOOST_MIN + r.charge * BOOST_GAIN) * r.stats.drift);
     r.drifting = false; r.charge = 0;
   } else if (!r.drifting && drift && r.speed > 10 && Math.abs(r.steer) > DRIFT_ENTRY) {
     r.drifting = true; r.driftDir = Math.sign(r.steer); r.charge = 0;
@@ -227,19 +233,28 @@ function drive(r, dt, input) {
   if (r.star > 0) r.star = Math.max(0, r.star - dt);
   if (r.shield > 0) r.shield = Math.max(0, r.shield - dt);
   if (r.slowed > 0) r.slowed = Math.max(0, r.slowed - dt);
-  if (r.boost > 0 && r.finishTime === null) target = 49;
-  if (r.star > 0 && r.finishTime === null) target = Math.max(target, STAR_SPEED);
+  if (r.finishTime === null) {
+    target *= r.stats.speed;
+    const grip = r.stats.steering * (1 + (r.stats.drift - 1) * r.driftBlend);
+    if (grip < 1) {
+      // Low grip costs speed in bends; straight speed and item targets stay unchanged.
+      const load = Math.abs(turnForce(road.curvature, target)) / authority(target);
+      target *= 1 - (1 - grip) * load * 1.5;
+    }
+  }
+  if (r.boost > 0 && r.finishTime === null) target = BOOST_SPEED * r.stats.speed;
+  if (r.star > 0 && r.finishTime === null) target = Math.max(target, STAR_SPEED * r.stats.speed);
   if (r.slowed > 0) target = Math.min(target, SLOW_SPEED);
-  const acceleration = r.boost > 0 ? 23 : gas ? 11.5 : -6.5;
+  const acceleration = r.boost > 0 ? 23 * r.stats.acceleration : gas ? 11.5 * r.stats.acceleration : -6.5;
   if (!gas && r.boost <= 0) r.speed = Math.max(0, r.speed + acceleration * dt);
   else if (r.speed < target) r.speed = Math.min(target, r.speed + acceleration * dt);
   else r.speed = Math.max(target, r.speed - BOOST_DECAY * dt);
   const edge = HALF_WIDTH + EDGE_MARGIN;
   // Drift blends smoothly from direct steering into a wheel-controlled slip angle.
   const dir = r.driftDir || 1;
-  const driftEff = driftSteer(dir, r.steer * dir);
+  const driftEff = driftSteer(dir, r.steer * dir) * r.stats.drift;
   const steerEff = r.steer + (driftEff - r.steer) * r.driftBlend;
-  const desired = steerEff * authority(r.speed) - turnForce(road.curvature, r.speed);
+  const desired = steerEff * authority(r.speed) * r.stats.steering - turnForce(road.curvature, r.speed);
   r.lateral += (desired - r.lateral) * Math.min(1, dt * (r.drifting ? DRIFT_RESPONSE : 6));
   r.offset += r.lateral * dt;
   r.wallCooldown = Math.max(0, r.wallCooldown - dt);
@@ -279,6 +294,25 @@ export function stepRace(race, dt, inputs = new Map()) {
   for (const r of race.racers) {
     const old = r.s;
     drive(r, dt, inputs.get(r.id));
+    if (r.finishTime === null && r.s > old) {
+      // Only consecutive line crossings form a timed lap; the grid approach and teleports never do.
+      if (old === 0 && race.elapsed === 0 && r.lapIndex === null) { r.lapIndex = 0; r.lapStart = 0; }
+      const first = Math.floor(old / TRACK_LENGTH) + 1, last = Math.floor(r.s / TRACK_LENGTH);
+      if (r.s - old > 12) {
+        r.lapIndex = Math.min(LAPS, Math.max(r.lapIndex ?? 0, last));
+        r.lapStart = null;
+      } else {
+        for (let lap = first; lap <= last && lap <= LAPS; lap++) {
+          const crossing = race.elapsed + (lap * TRACK_LENGTH - old) / (r.s - old) * dt;
+          if (r.lapIndex === lap - 1 && r.lapStart !== null) {
+            const duration = crossing - r.lapStart;
+            if (duration > 0) r.bestLap = Math.min(r.bestLap ?? Infinity, duration);
+          }
+          r.lapIndex = lap;
+          r.lapStart = crossing;
+        }
+      }
+    }
     if (r.finishTime === null && r.s >= finish) {
       const fraction = clamp((finish - old) / (r.s - old), 0, 1);
       r.finishTime = race.elapsed + fraction * dt;
@@ -382,6 +416,6 @@ export function standings(race) {
   });
 }
 export function raceResults(race) {
-  return standings(race).map(({id, name, color, finishTime}) => ({id, name, color, time: finishTime}));
+  return standings(race).map(({id, name, color, finishTime, bestLap}) => ({id, name, color, time: finishTime, bestLap}));
 }
 

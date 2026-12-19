@@ -1380,9 +1380,9 @@ export function stepChase(state, r, dt) {
   state.tz = tz;
   return state;
 }
-function buildKart() {
-  const body=new Batch(),detail=new Batch();
-  const sections=[[-1.02,.58,.30,.53],[-.58,.74,.27,.68],[.24,.64,.27,.62],[1.06,.34,.29,.45]];
+// Shared kart parts. Body vertices are white/grey so the per-kart material color tints them;
+// details keep fixed colors. Each vehicle reuses the same driver/wheel helpers.
+function hull(body, sections) {
   const profile=([z,w,lo,hi])=>[
     [-w*.78,lo,z],[w*.78,lo,z],[w,(lo+hi)/2,z],[w*.76,hi,z],
     [-w*.76,hi,z],[-w,(lo+hi)/2,z]
@@ -1396,37 +1396,112 @@ function buildKart() {
     const a=profile(section);
     for(let i=1;i<a.length-1;i++) body.tri(a[0],a[i],a[i+1],'#eeeeee');
   }
+}
+function addWheel(detail, x, z, r, side, width=.34, n=10) {
+  const y=r+.025, half=width/2;
+  detail.pipe([x-half,y,z],[x+half,y,z],r,r,n,'#273842');
+  const outer=x+side*(half+.006);
+  detail.pipe([outer-side*.018,y,z],[outer+side*.025,y,z],r*.57,r*.57,8,'#a8b6a8');
+  detail.pipe([outer+side*.025,y,z],[outer+side*.041,y,z],r*.22,r*.22,6,'#e4b65f');
+}
+function addDriver(detail, ox, oy, oz, s=1) {
+  detail.box(ox,oy-.20*s,oz-.18*s,.69*s,.15*s,.65*s,'#30434e');
+  detail.box(ox,oy-.07*s,oz-.41*s,.69*s,.39*s,.14*s,'#34434a');
+  detail.ellipsoid(ox,oy,oz,.29*s,.32*s,.25*s,'#e4af65',7,3);
+  detail.ellipsoid(ox,oy+.39*s,oz+.09*s,.34*s,.36*s,.33*s,'#f0dfb8',8,4);
+  detail.ellipsoid(ox,oy+.43*s,oz+.27*s,.29*s,.17*s,.20*s,'#235566',8,3);
+  for(let i=0;i<6;i++) {
+    const p=(x,zr)=>[ox+x*s,oy+(.39+.36*Math.sqrt(Math.max(0,1-(x/.34)**2-((zr-.09)/.33)**2))+.012)*s,oz+zr*s];
+    const a=-.20+i*.09,c=a+.09;
+    detail.quad(p(-.052,a),p(.052,a),p(.052,c),p(-.052,c),'#d2744d');
+  }
+  for(const side of [-1,1]) {
+    detail.pipe([ox+side*.32*s,oy+.02*s,oz+.06*s],[ox+side*.26*s,oy-.06*s,oz+.40*s],.10*s,.085*s,6,'#e5b973');
+  }
+  detail.pipe([ox-.27*s,oy-.07*s,oz+.45*s],[ox+.27*s,oy-.07*s,oz+.45*s],.065*s,.065*s,7,'#394951');
+}
+function buildClassico() {
+  const body=new Batch(),detail=new Batch();
+  hull(body,[[-1.02,.58,.30,.53],[-.58,.74,.27,.68],[.24,.64,.27,.62],[1.06,.34,.29,.45]]);
   body.box(0,.66,-.91,1.47,.10,.26,'#ffffff');
   body.box(0,.91,-1.03,1.55,.09,.25,'#ffffff');
   for(const x of [-.50,.50]) body.box(x,.78,-1.01,.07,.29,.07,'#e5e5e5');
   for(const x of [-.60,.60]) body.box(x,.48,-.10,.29,.19,.68,'#ffffff');
   detail.box(0,.27,-.03,1.22,.13,1.73,'#263843');
-  detail.box(0,.69,-.47,.69,.15,.65,'#30434e');
-  detail.box(0,.82,-.70,.69,.39,.14,'#34434a');
-  detail.ellipsoid(0,.89,-.29,.29,.32,.25,'#e4af65',7,3);
-  detail.ellipsoid(0,1.28,-.20,.34,.36,.33,'#f0dfb8',8,4);
-  detail.ellipsoid(0,1.32,-.02,.29,.17,.20,'#235566',8,3);
-  for(let i=0;i<6;i++) {
-    const p=(x,z)=>[x,1.28+.36*Math.sqrt(Math.max(0,1-(x/.34)**2-((z+.20)/.33)**2))+.012,z];
-    const a=-.49+i*.09,c=a+.09;
-    detail.quad(p(-.052,a),p(.052,a),p(.052,c),p(-.052,c),'#d2744d');
-  }
+  addDriver(detail,0,.89,-.29,1);
   detail.quad([-.16,1.42,.09],[.04,1.44,.14],[.04,1.39,.16],[-.16,1.37,.11],'#78aeb0');
-  detail.pipe([-.32,.91,-.23],[-.26,.83,.11],.10,.085,6,'#e5b973');
-  detail.pipe([.32,.91,-.23],[.26,.83,.11],.10,.085,6,'#e5b973');
-  detail.pipe([-.27,.82,.16],[.27,.82,.16],.065,.065,7,'#394951');
   detail.quad([-.09,.635,.25],[.09,.635,.25],[.065,.466,1.02],[-.065,.466,1.02],'#f4db9e');
-  for(const side of [-1,1]) for(const z of [-.66,.68]) {
-    const x=side*.73,r=z<0?.34:.29,y=r+.025;
-    detail.pipe([x-.17,y,z],[x+.17,y,z],r,r,10,'#273842');
-    const outer=x+side*.176;
-    detail.pipe([outer-side*.018,y,z],[outer+side*.025,y,z],r*.57,r*.57,8,'#a8b6a8');
-    detail.pipe([outer+side*.025,y,z],[outer+side*.041,y,z],r*.22,r*.22,6,'#e4b65f');
-  }
+  for(const side of [-1,1]) for(const z of [-.66,.68]) addWheel(detail,side*.73,z,z<0?.34:.29,side,.34,10);
   detail.box(0,.31,1.02,.79,.12,.17,'#48555b');
   detail.box(0,.30,-1.01,1.21,.13,.14,'#38474d');
   for(const x of [-.47,.47]) detail.box(x,.51,-1.045,.23,.13,.065,'#f48b52');
   for(const x of [-.40,.40]) detail.pipe([x,.32,-.94],[x,.32,-1.19],.105,.10,7,'#929f9b');
+  return [body.geometry(),detail.geometry()];
+}
+// Razzo: low, long formula-style chassis with front wing, rear wing and big rear wheels.
+function buildRazzo() {
+  const body=new Batch(),detail=new Batch();
+  hull(body,[[-1.24,.52,.26,.50],[-.72,.66,.24,.56],[-.10,.62,.24,.52],[.52,.42,.24,.42],[1.20,.26,.24,.34],[1.48,.16,.24,.29]]);
+  for(const side of [-1,1]) body.box(side*.56,.36,-.18,.24,.20,1.02,'#ffffff');
+  body.box(0,.21,1.42,1.30,.055,.26,'#ffffff');
+  for(const side of [-1,1]) body.box(side*.66,.29,1.42,.055,.20,.30,'#f4f4f4');
+  for(const side of [-1,1]) body.box(side*.30,.74,-1.14,.06,.38,.10,'#ffffff');
+  body.box(0,.96,-1.14,1.30,.075,.32,'#ffffff');
+  body.box(0,.78,-.66,.36,.22,.34,'#ffffff');
+  detail.box(0,.23,0,1.10,.10,2.38,'#263843');
+  detail.ellipsoid(0,.46,-.86,.30,.24,.42,'#33454e',7,3);
+  addDriver(detail,0,.72,-.16,.86);
+  for(const side of [-1,1]) detail.box(side*.42,.68,.28,.13,.07,.08,'#263843');
+  for(const side of [-1,1]) addWheel(detail,side*.72,-.74,.36,side,.38,12);
+  for(const side of [-1,1]) addWheel(detail,side*.64,.84,.275,side,.26,10);
+  detail.box(0,.50,-1.235,.52,.08,.05,'#f48b52');
+  for(const side of [-1,1]) detail.pipe([side*.20,.38,-1.18],[side*.20,.38,-1.42],.09,.085,7,'#929f9b');
+  return [body.geometry(),detail.geometry()];
+}
+// Rally: raised off-road buggy with big wheels, roll bar with light pods, spare wheel and bull bar.
+function buildRally() {
+  const body=new Batch(),detail=new Batch();
+  hull(body,[[-1.12,.64,.42,.74],[-.70,.80,.40,.90],[.24,.72,.40,.82],[1.10,.44,.42,.64]]);
+  body.box(0,.74,-1.06,1.52,.10,.28,'#ffffff');
+  body.box(0,.62,1.02,1.26,.09,.20,'#ffffff');
+  for(const side of [-1,1]) {
+    body.box(side*.80,.62,-.74,.24,.10,.92,'#ffffff');
+    body.box(side*.80,.62,.72,.24,.10,.92,'#ffffff');
+  }
+  detail.box(0,.37,-.02,1.18,.15,2.10,'#263843');
+  addDriver(detail,0,1.02,-.22,1);
+  detail.pipe([-.54,1.0,-.66],[-.50,1.46,-.62],.06,.06,6,'#394951');
+  detail.pipe([.54,1.0,-.66],[.50,1.46,-.62],.06,.06,6,'#394951');
+  detail.pipe([-.50,1.46,-.62],[.50,1.46,-.62],.06,.06,6,'#394951');
+  for(const x of [-.32,-.11,.11,.32]) detail.box(x,1.53,-.60,.16,.12,.14,'#ffe38a');
+  detail.pipe([0,.94,-1.22],[0,.94,-1.38],.30,.30,10,'#273842');
+  detail.pipe([0,.94,-1.38],[0,.94,-1.41],.17,.17,8,'#a8b6a8');
+  detail.pipe([-.48,.52,1.14],[.48,.52,1.14],.055,.055,7,'#394951');
+  detail.pipe([-.48,.78,1.14],[.48,.78,1.14],.055,.055,7,'#394951');
+  for(const side of [-1,1]) detail.pipe([side*.48,.44,1.14],[side*.48,.86,1.14],.055,.055,7,'#394951');
+  detail.pipe([-.40,.86,-.72],[-.40,1.34,-.80],.075,.065,6,'#929f9b');
+  for(const side of [-1,1]) addWheel(detail,side*.76,-.72,.38,side,.36,10);
+  for(const side of [-1,1]) addWheel(detail,side*.76,.70,.36,side,.34,10);
+  return [body.geometry(),detail.geometry()];
+}
+// Agilita: short, compact pod with small wheels, roll hoop, round headlights and a tall pennant.
+function buildAgilita() {
+  const body=new Batch(),detail=new Batch();
+  hull(body,[[-.82,.56,.34,.66],[-.52,.72,.32,.84],[.16,.70,.32,.80],[.78,.44,.34,.56]]);
+  body.box(0,.58,-.78,1.16,.09,.20,'#ffffff');
+  body.box(0,.50,.74,.98,.10,.20,'#ffffff');
+  detail.box(0,.30,-.02,1.02,.13,1.56,'#263843');
+  addDriver(detail,0,.90,-.16,.86);
+  detail.pipe([-.36,.92,-.54],[-.34,1.34,-.54],.05,.05,6,'#394951');
+  detail.pipe([.36,.92,-.54],[.34,1.34,-.54],.05,.05,6,'#394951');
+  detail.pipe([-.34,1.34,-.54],[.34,1.34,-.54],.05,.05,6,'#394951');
+  detail.pipe([.28,.84,-.74],[.34,1.78,-.82],.028,.022,5,'#394951');
+  detail.tri([.34,1.78,-.82],[.34,1.56,-.82],[.72,1.68,-.86],'#f6df69');
+  for(const side of [-1,1]) detail.pipe([side*.26,.52,.62],[side*.26,.52,.73],.095,.09,7,'#ffe38a');
+  for(const side of [-1,1]) detail.box(side*.30,.62,-.80,.16,.08,.06,'#f48b52');
+  for(const side of [-1,1]) detail.pipe([side*.22,.33,-.72],[side*.22,.33,-.92],.075,.07,7,'#929f9b');
+  for(const side of [-1,1]) addWheel(detail,side*.68,-.54,.27,side,.30,10);
+  for(const side of [-1,1]) addWheel(detail,side*.68,.56,.26,side,.28,10);
   return [body.geometry(),detail.geometry()];
 }
 
@@ -1444,8 +1519,11 @@ const layouts=Array.from({length:9},(_,n)=>{
 export function viewLayout(n) { return layouts[n] || layouts[1]; }
 
 let sceneryGeometry, kartGeometry, shadowGeometry;
+const KART_VARIANTS=['classico','razzo','rally','agilita'];
 function sharedGeometry() {
-  if(!kartGeometry) kartGeometry=buildKart();
+  if(!kartGeometry) {
+    kartGeometry={classico:buildClassico(),razzo:buildRazzo(),rally:buildRally(),agilita:buildAgilita()};
+  }
   if(!shadowGeometry) {
     const b=new Batch(); b.disk(0,0,0,.98,1.26,'#ffffff',12);
     shadowGeometry=b.geometry();
@@ -1467,7 +1545,9 @@ function paintSky(sky,theme) {
     const col=skyColor(p.getY(i)/510,theme);
     rgb.push(col.r,col.g,col.b);
   }
-  g.setAttribute('color',new THREE.Float32BufferAttribute(rgb,3));
+  const color=g.getAttribute('color');
+  if(color) { color.array.set(rgb); color.needsUpdate=true; }
+  else g.setAttribute('color',new THREE.Float32BufferAttribute(rgb,3));
 }
 function skyDecoration(id,theme) {
   const b=new Batch(),random=makeRandom();
@@ -1612,10 +1692,11 @@ export function createRenderer(canvas) {
   let world=courseWorld();
   scene.add(world);
   const kartObjects=Array.from({length:8},()=>{
-    const group=new THREE.Group(),body=new THREE.Mesh(kartGeometry[0],lit.clone());
+    const group=new THREE.Group(),body=new THREE.Mesh(kartGeometry.classico[0],lit.clone());
+    const detail=new THREE.Mesh(kartGeometry.classico[1],lit);
     group.matrixAutoUpdate=false; group.visible=false;
-    group.add(body,new THREE.Mesh(kartGeometry[1],lit)); scene.add(group);
-    return {group,body};
+    group.add(body,detail); scene.add(group);
+    return {group,body,detail,variant:'classico'};
   });
   const shadows=new THREE.InstancedMesh(shadowGeometry,
     new THREE.MeshBasicMaterial({color:0x183540,transparent:true,opacity:.30,depthWrite:false,side:THREE.DoubleSide}),8);
@@ -1695,9 +1776,9 @@ export function createRenderer(canvas) {
   const blue=linearColor('#80e4f0'),gold=linearColor('#ffd36f');
   const starColor=new THREE.Color(),sparkColor=new THREE.Color();
   const previewRacers=[
-    {index:0,color:'#ed745a',s:0,offset:0,speed:20,lateral:0,steer:0,drifting:false,charge:0,boost:0},
-    {index:1,color:'#57bec0',s:0,offset:0,speed:20,lateral:0,steer:0,drifting:false,charge:0,boost:0},
-    {index:2,color:'#efba58',s:0,offset:0,speed:20,lateral:0,steer:0,drifting:false,charge:0,boost:0}
+    {index:0,color:'#ed745a',s:0,offset:0,speed:20,lateral:0,steer:0,drifting:false,charge:0,boost:0,loadout:{vehicle:'razzo'}},
+    {index:1,color:'#57bec0',s:0,offset:0,speed:20,lateral:0,steer:0,drifting:false,charge:0,boost:0,loadout:{vehicle:'classico'}},
+    {index:2,color:'#efba58',s:0,offset:0,speed:20,lateral:0,steer:0,drifting:false,charge:0,boost:0,loadout:{vehicle:'rally'}}
   ];
   let quality='balanced',width=0,height=0;
   canvas.style.width='100%'; canvas.style.height='100%'; canvas.style.display='block';
@@ -1726,7 +1807,12 @@ export function createRenderer(canvas) {
       const slip=r.slip||0, spinTurn=r.spin>0?r.spin*TAU*2:0;
       const yaw=Math.atan2(p.tx,p.tz)-Math.atan2(r.lateral,Math.max(8,r.speed))*.85-slip+spinTurn;
       const lean=-slip*.14;
-      const {group,body}=kartObjects[i]; group.visible=true;
+      const kart=kartObjects[i],{group,body}=kart;
+      const wanted=KART_VARIANTS.includes(r.loadout?.vehicle)?r.loadout.vehicle:'classico';
+      if(kart.variant!==wanted) {
+        body.geometry=kartGeometry[wanted][0]; kart.detail.geometry=kartGeometry[wanted][1]; kart.variant=wanted;
+      }
+      group.visible=true;
       pose(x,y,z,yaw,1,1,1,lean); group.matrix.copy(matrix); group.matrixWorldNeedsUpdate=true;
       transform(shadows,i,x,y-.008,z,yaw);
       if(r.star>0) {
@@ -1766,15 +1852,18 @@ export function createRenderer(canvas) {
   }
   function preview(camera,time) {
     const s=100+time*24;
+    trackCamera(camera,time,s);
     for(let i=0;i<previewRacers.length;i++) {
       const r=previewRacers[i];
       r.s=s+i*3.1; r.offset=(i-1)*1.8+Math.sin(time*.7+i)*.22;
     }
+    karts(previewRacers,time);
+  }
+  function trackCamera(camera,time,s) {
     trackAt(s-23,back); trackAt(s+7,ahead);
     const off=5.1*Math.sin(time*.23);
     camera.position.set(back.x+back.rx*off,back.y+8.1+Math.sin(time*.35)*.7,back.z+back.rz*off);
     look.set(ahead.x,ahead.y+1.0,ahead.z); camera.lookAt(look);
-    karts(previewRacers,time);
   }
   function visible(x,y,z,r,views) {
     bounds.center.set(x,y,z); bounds.radius=r;
@@ -1849,7 +1938,8 @@ export function createRenderer(canvas) {
     confetti.count=140; confetti.instanceMatrix.needsUpdate=true;
   }
   function draw(race,time,dt=1/60,cine=null) {
-    const views=viewLayout(cine?1:(race?race.racers.length:1));
+    const humans=race?.humans ?? [];
+    const views=viewLayout(cine?1:humans.length||1);
     resize(views.length);
     gl.info.reset();
     gl.setScissorTest(false);
@@ -1870,7 +1960,9 @@ export function createRenderer(canvas) {
       const x=Math.round(v.x*width),x2=Math.round((v.x+v.w)*width);
       const y=height-Math.round((v.y+v.h)*height),y2=height-Math.round(v.y*height);
       port.x=x; port.y=y; port.w=x2-x; port.h=y2-y;
-      if(race) { if(cine) cinematicCamera(camera,race,cine,time); else chase(camera,race.racers[i],camStates[i],dt); }
+      if(cine) cinematicCamera(camera,race,cine,time);
+      else if(humans.length) chase(camera,humans[i],camStates[i],dt);
+      else if(race) trackCamera(camera,time,100+time*24);
       const aspect=port.w/Math.max(1,port.h),fov=cine?58:(aspect<1?74:63);
       if(camera.aspect!==aspect || camera.fov!==fov) {camera.aspect=aspect;camera.fov=fov;camera.updateProjectionMatrix();}
       camera.updateMatrixWorld();

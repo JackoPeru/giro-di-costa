@@ -1,10 +1,13 @@
 /node_modules/
 /.lan/
 /runtime/
+/dist/
 /.env
 /.env.*
 *.log
 *.pem
+*.key
+/tls/
 *.pfx
 *.p12
 *.zip

@@ -1,12 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { createServer as http } from 'node:http';
 import { createServer as https } from 'node:https';
 import { networkInterfaces } from 'node:os';
 import { spawn } from 'node:child_process';
-import forge from 'node-forge';
 import QRCode from 'qrcode';
 import { WebSocket, WebSocketServer } from 'ws';
+import { normalizeLoadout } from './public/garage.mjs';
+import { loadLanTls } from './lan-tls.mjs';
 
 function port(name, fallback) {
   const value = Number(process.env[name] ?? fallback);
@@ -15,7 +16,7 @@ function port(name, fallback) {
 }
 
 const httpPort = port('GIRO_HTTP_PORT', 8765);
-const tlsPort = port('GIRO_HTTPS_PORT', 8766);
+let tlsPort;
 const lobby = 'http://127.0.0.1:' + httpPort;
 const secret = randomBytes(16).toString('hex');
 const colors = ['#ffb34e', '#38dfdd', '#ff727d', '#a8ed71', '#af9bff', '#51aeff', '#f981c2', '#f6df69'];
@@ -29,6 +30,10 @@ decks.sort((a, b) => Number(/wi.fi|wlan|wireless/i.test(b.name)) -
 const addresses = ['127.0.0.1', ...new Set(decks.map(deck => deck.ip))];
 const web = new URL('./public/', import.meta.url);
 
+let pairingError = 'Abbinamento telefoni in preparazione…';
+let tls;
+let mobileSetup;
+
 const paths = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/shell.mjs', ['shell.mjs', 'text/javascript; charset=utf-8']],
@@ -36,6 +41,9 @@ const paths = new Map([
   ['/game.mjs', ['game.mjs', 'text/javascript; charset=utf-8']],
   ['/track.mjs', ['track.mjs', 'text/javascript; charset=utf-8']],
   ['/courses.mjs', ['courses.mjs', 'text/javascript; charset=utf-8']],
+  ['/grand-prix.mjs', ['grand-prix.mjs', 'text/javascript; charset=utf-8']],
+  ['/garage.mjs', ['garage.mjs', 'text/javascript; charset=utf-8']],
+  ['/garage-data.js', ['garage-data.js', 'text/javascript; charset=utf-8']],
   ['/render.mjs', ['render.mjs', 'text/javascript; charset=utf-8']],
   ['/vendor/three.module.js', ['vendor/three.module.js', 'text/javascript; charset=utf-8']],
   ['/vendor/three.core.js', ['vendor/three.core.js', 'text/javascript; charset=utf-8']]
@@ -43,14 +51,15 @@ const paths = new Map([
 const handsetPaths = new Map([
   ['/controller', ['controller.html', 'text/html; charset=utf-8']],
   ['/controller.mjs', ['controller.mjs', 'text/javascript; charset=utf-8']],
+  ['/garage-data.js', ['garage-data.js', 'text/javascript; charset=utf-8']],
+  ['/garage.mjs', ['garage.mjs', 'text/javascript; charset=utf-8']],
   ['/controller.css', ['controller.css', 'text/css; charset=utf-8']]
 ]);
-const profiles = await makeCertificates();
 const qrCodes = new Map();
 
 function urlFor(ip, secure = false) {
-  return (secure ? 'https://' : 'http://') + ip + ':' + (secure ? tlsPort : httpPort) +
-    (secure ? '/controller?k=' : '/join?k=') + secret;
+  const host = tls.hostname || ip;
+  return 'https://' + host + ':' + tlsPort + (secure ? '/controller?k=' : '/join?k=') + secret;
 }
 
 function reply(res, status, type, body) {
@@ -67,50 +76,57 @@ const plain = (res, code, body) => reply(res, code, 'text/plain; charset=utf-8',
 const isHost = req => req.socket.remoteAddress === '127.0.0.1' ||
   req.socket.remoteAddress === '::ffff:127.0.0.1';
 
-function requestAddress(req, secure) {
+function hostAddress(req, secure) {
   const suffix = ':' + (secure ? tlsPort : httpPort);
   const host = req.headers.host ?? '';
-  const address = host.slice(0, -suffix.length);
-  return host.endsWith(suffix) && addresses.includes(address) ? address : null;
+  if (!host.endsWith(suffix)) return null;
+  const hostname = host.slice(0, -suffix.length);
+  if (!secure) return hostname === '127.0.0.1' ? hostname : null;
+  if (tls?.hostname) return hostname === tls.hostname ? hostname : null;
+  return addresses.includes(hostname) ? hostname : null;
 }
 
 async function serve(req, res, secure) {
   try {
-    const ip = requestAddress(req, secure);
+    const ip = hostAddress(req, secure);
     if (!ip || req.method !== 'GET') return plain(res, 404, 'Pagina non disponibile');
     const url = new URL(req.url, lobby);
     const route = url.pathname;
+    if (secure && route === '/join') {
+      if (url.searchParams.get('k') !== secret) return plain(res, 403, 'Inquadra di nuovo il QR dal PC.');
+      const page = await readFile(new URL('join.html', web), 'utf8');
+      return reply(res, 200, 'text/html; charset=utf-8', page.replaceAll('{{controller}}', urlFor(ip, true)));
+    }
     if (secure) {
       if (route === '/controller' && url.searchParams.get('k') !== secret) {
         return plain(res, 403, 'Inquadra di nuovo il QR dal PC.');
       }
       return staticFile(res, handsetPaths.get(route));
     }
-    if (route === '/controller.css') return staticFile(res, handsetPaths.get(route));
-    if (route === '/join' || route === '/giro-di-costa.cer' || route === '/giro-di-costa.mobileconfig') {
-      if (url.searchParams.get('k') !== secret) return plain(res, 403, 'Inquadra di nuovo il QR dal PC.');
-      if (route.endsWith('.cer')) {
-        return reply(res, 200, 'application/x-x509-ca-cert', profiles.der);
-      }
-      if (route.endsWith('.mobileconfig')) {
-        return reply(res, 200, 'application/x-apple-aspen-config', profiles.mobile);
-      }
-      const page = await readFile(new URL('join.html', web), 'utf8');
-      return reply(res, 200, 'text/html; charset=utf-8', page
-        .replaceAll('{{key}}', secret).replaceAll('{{controller}}', urlFor(ip, true))
-        .replaceAll('{{fingerprint}}', profiles.fingerprint));
-    }
     if (!isHost(req) || ip !== '127.0.0.1') return plain(res, 404, 'Inquadra il QR sul portatile.');
+    if (route === '/giro-di-costa.cer' && tls?.ca) {
+      return reply(res, 200, 'application/x-x509-ca-cert', tls.ca.der);
+    }
+    if (route === '/giro-di-costa.mobileconfig' && tls?.ca) {
+      return reply(res, 200, 'application/x-apple-aspen-config', tls.ca.profile);
+    }
     if (route === '/info') {
-      const networks = [...decks, { name: 'Solo questo PC', ip: '127.0.0.1' }];
+      await mobileSetup;
+      const networks = !tls ? [] : tls.hostname ? [{ name: tls.hostname, ip: '127.0.0.1' }] : decks;
       return reply(res, 200, 'application/json', JSON.stringify({
         networks: networks.map(deck => ({ ...deck, url: urlFor(deck.ip), controller: urlFor(deck.ip, true) })),
-        fingerprint: profiles.fingerprint
+        pairingError: pairingError || (!networks.length ? 'Nessuna rete locale disponibile. Puoi usare la tastiera.' : undefined),
+        localController: tls?.ca ? urlFor('127.0.0.1', true) : undefined,
+        caFingerprint: tls?.ca?.fingerprint,
+        caDownload: tls?.ca ? '/giro-di-costa.cer' : undefined,
+        caProfile: tls?.ca ? '/giro-di-costa.mobileconfig' : undefined
       }));
     }
     if (route === '/qr') {
       const target = url.searchParams.get('ip');
-      if (!addresses.includes(target)) return plain(res, 404, 'Indirizzo sconosciuto');
+      if (!tls || (tls.hostname ? target !== '127.0.0.1' : !decks.some(deck => deck.ip === target))) {
+        return plain(res, 404, 'Indirizzo sconosciuto');
+      }
       if (!qrCodes.has(target)) {
         qrCodes.set(target, await QRCode.toBuffer(urlFor(target), {
           type: 'png', width: 280, margin: 3, errorCorrectionLevel: 'M'
@@ -137,11 +153,12 @@ async function staticFile(res, entry) {
 }
 
 const server = http((req, res) => void serve(req, res, false));
-const mobile = https(profiles.tls, (req, res) => void serve(req, res, true));
 const sockets = new WebSocketServer({ noServer: true, maxPayload: 512, perMessageDeflate: false });
 const hosts = new Set();
 const players = new Map();
 let lockOwner;
+let phase = 'lobby';
+let cupParticipants = new Set();
 
 function send(socket, value) {
   if (socket.readyState !== WebSocket.OPEN) return;
@@ -153,8 +170,60 @@ function send(socket, value) {
 }
 
 const publicPlayer = player => ({
-  id: player.id, name: player.name, color: colors[player.slot], connected: !!player.socket, ready: player.ready
+  id: player.id, name: player.name, color: colors[player.slot], connected: !!player.socket, ready: player.ready,
+  loadout: player.loadout
 });
+
+function setPhase(value) {
+  if (value === phase) return;
+  phase = value;
+  // Every return to the lobby or a Gran Premio pause reopens the phone garage:
+  // pads must activate the wheel again before the next race.
+  if (phase !== 'race') {
+    for (const player of players.values()) {
+      if (player.ready || player.active) {
+        player.ready = false;
+        deactivate(player, !!player.socket);
+      }
+    }
+    roster();
+  }
+  for (const player of players.values()) {
+    if (player.socket) send(player.socket, { type: 'room', phase });
+  }
+  for (const host of hosts) sendPhase(host);
+}
+
+function sendPhase(socket) {
+  send(socket, { type: 'phase', phase, owned: lockOwner === socket, locked: !!lockOwner });
+}
+
+function requestRace(socket, ids) {
+  if ((lockOwner && lockOwner !== socket) || phase === 'race') {
+    return 'Una gara è già in corso.';
+  }
+  if (!Array.isArray(ids) || ids.length > colors.length || ids.some(id => typeof id !== 'string') ||
+      new Set(ids).size !== ids.length) {
+    return 'La griglia non è valida.';
+  }
+  const firstRound = phase === 'lobby';
+  const connected = [...players.values()].filter(player =>
+    player.socket && (firstRound || cupParticipants.has(player.id)));
+  if (!ids.length ? !firstRound : connected.length !== ids.length ||
+      connected.some(player => !player.ready || !ids.includes(player.id))) {
+    return 'I piloti sono cambiati. Controlla chi è pronto e riprova.';
+  }
+  if (firstRound) cupParticipants = new Set(ids);
+  lockOwner = socket;
+  setPhase('race');
+  return '';
+}
+
+function releaseRoom() {
+  lockOwner = undefined;
+  cupParticipants.clear();
+  setPhase('lobby');
+}
 
 function toHosts(value) {
   for (const host of hosts) send(host, value);
@@ -173,14 +242,17 @@ function deactivate(player, connected) {
 }
 
 function accept(req, transport, head, secure) {
-  const ip = requestAddress(req, secure);
+  const ip = hostAddress(req, secure);
   if (!ip || !req.url?.startsWith('/')) return transport.destroy();
   const url = URL.parse(req.url, lobby);
   if (!url) return transport.destroy();
+  const suffix = ':' + (secure ? tlsPort : httpPort);
+  const host = req.headers.host ?? '';
+  const hostname = host.endsWith(suffix) ? host.slice(0, -suffix.length) : '';
   const origin = req.headers.origin;
   const localHost = !secure && ip === '127.0.0.1' && isHost(req) &&
     origin === lobby && url.pathname === '/host';
-  const remote = secure && ip && origin === 'https://' + ip + ':' + tlsPort &&
+  const remote = secure && origin === 'https://' + hostname + ':' + tlsPort &&
     url.pathname === '/pad' && url.searchParams.get('k') === secret;
   if (!localHost && !remote) return transport.destroy();
   sockets.handleUpgrade(req, transport, head, socket => {
@@ -189,14 +261,41 @@ function accept(req, transport, head, secure) {
     socket.on('pong', () => { socket.alive = true; });
     if (localHost) {
       hosts.add(socket);
+      sendPhase(socket);
       roster();
       socket.on('message', data => {
-        if (data.toString() === 'race' && !lockOwner) lockOwner = socket;
-        if (data.toString() === 'lobby' && lockOwner === socket) lockOwner = undefined;
+        const command = data.toString();
+        if (command.startsWith('{')) {
+          let value;
+          try { value = JSON.parse(command); } catch { return; }
+          if (value?.type === 'start') {
+            const reason = requestRace(socket, value.ids);
+            send(socket, { type: 'race-start', ok: !reason, reason: reason || undefined });
+            return;
+          }
+          if (value?.type === 'kick' && !lockOwner && typeof value.id === 'string') {
+            const player = players.get(value.id);
+            if (!player) return;
+            deactivate(player, false);
+            players.delete(value.id);
+            player.ready = false;
+            if (player.socket) {
+              send(player.socket, { type: 'kicked', reason: 'Il PC ti ha rimosso dalla sala.' });
+              const pad = player.socket;
+              player.socket = undefined;
+              pad.close(4004, 'kicked');
+            }
+            roster();
+          }
+          return;
+        }
+        if (command === 'intermission' && lockOwner === socket && phase === 'race' && cupParticipants.size)
+          setPhase('intermission');
+        if (command === 'lobby' && lockOwner === socket) releaseRoom();
       });
       socket.on('close', () => {
         hosts.delete(socket);
-        if (lockOwner === socket) lockOwner = undefined;
+        if (lockOwner === socket) releaseRoom();
       });
       return;
     }
@@ -214,23 +313,44 @@ function connectPad(socket, oldId) {
       socket.close(4003);
       return;
     }
-    player = { slot, id: randomBytes(16).toString('hex'), name: 'Pilota ' + (slot + 1), active: false, ready: false };
+    player = {
+      slot, id: randomBytes(16).toString('hex'), name: 'Pilota ' + (slot + 1),
+      active: false, ready: false, loadout: normalizeLoadout()
+    };
     players.set(player.id, player);
   }
   if (player.socket) player.socket.close(4001);
   deactivate(player, false);
   player.socket = socket;
   player.ready = false;
-  send(socket, { type: 'joined', player: publicPlayer(player) });
+  send(socket, { type: 'joined', player: publicPlayer(player), phase });
   roster();
   socket.on('message', data => {
     if (player.socket !== socket) return;
     let value;
     try { value = JSON.parse(data); } catch { return; }
     if (!value || Array.isArray(value)) return;
-    if (value.type === 'name' && typeof value.name === 'string') {
-      player.name = value.name.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 16) ||
-        'Pilota ' + (player.slot + 1);
+    if (value.type === 'name' && phase === 'lobby' && typeof value.name === 'string') {
+      const clean = value.name.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+      player.name = Array.from(clean).slice(0, 16).join('') || 'Pilota ' + (player.slot + 1);
+      roster();
+      return;
+    }
+    if (value.type === 'garage') {
+      if (phase !== 'race') {
+        const choice = normalizeLoadout(value.loadout);
+        if (choice.vehicle !== player.loadout.vehicle || choice.engine !== player.loadout.engine ||
+          choice.tires !== player.loadout.tires) {
+          player.loadout = choice;
+          roster();
+        }
+      }
+      send(socket, { type: 'garage', loadout: player.loadout });
+      return;
+    }
+    if (value.type === 'not-ready' && phase !== 'race' && player.ready) {
+      player.ready = false;
+      deactivate(player, false);
       roster();
       return;
     }
@@ -260,7 +380,6 @@ function connectPad(socket, oldId) {
 }
 
 server.on('upgrade', (req, socket, head) => accept(req, socket, head, false));
-mobile.on('upgrade', (req, socket, head) => accept(req, socket, head, true));
 setInterval(() => {
   const now = Date.now();
   let changed = false;
@@ -283,97 +402,44 @@ setInterval(() => {
   }
 }, 5000).unref();
 
+function listen(listener, listenPort, address) {
+  return new Promise((resolve, reject) => {
+    listener.once('error', reject);
+    listener.listen(listenPort, address, () => {
+      listener.off('error', reject);
+      resolve();
+    });
+  });
+}
+
+async function setupMobile() {
+  try {
+    const candidate = await loadLanTls(addresses);
+    if (!candidate) {
+      pairingError = 'Abbinamento telefoni disattivato. Puoi usare la tastiera.';
+      return;
+    }
+    tlsPort = port('GIRO_HTTPS_PORT', 8766);
+    const mobile = https({ key: candidate.key, cert: candidate.cert }, (req, res) => void serve(req, res, true));
+    mobile.on('upgrade', (req, socket, head) => accept(req, socket, head, true));
+    await listen(mobile, tlsPort, '0.0.0.0');
+    tls = candidate;
+    pairingError = undefined;
+  } catch (error) {
+    pairingError = 'Volante HTTPS non disponibile. Controlla la configurazione sul PC oppure usa la tastiera.';
+    console.warn(pairingError, error.code || error.message);
+  }
+}
+
 try {
-  await Promise.all([[server, httpPort], [mobile, tlsPort]].map(([listener, listenPort]) =>
-    new Promise((resolve, reject) => {
-      listener.once('error', reject);
-      listener.listen(listenPort, '0.0.0.0', resolve);
-    })));
+  await listen(server, httpPort, '127.0.0.1');
 } catch (error) {
   console.error('Avvio fallito. Controlla che Giro di Costa non sia già aperto.', error.message);
   process.exit(1);
 }
+mobileSetup = setupMobile();
 console.log('Giro di Costa aperto su ' + lobby);
 console.log('Chiudi questa finestra per chiudere la sala.');
 if (process.platform === 'win32' && !process.env.GIRO_NO_BROWSER && !process.argv.includes('--no-browser')) {
   spawn('cmd.exe', ['/d', '/c', 'start', '""', lobby], { windowsHide: true, windowsVerbatimArguments: true, stdio: 'ignore' }).unref();
 }
-
-async function makeCertificates() {
-  const store = new URL('./.lan/', import.meta.url);
-  await mkdir(store, { recursive: true });
-  const { pki, asn1, util } = forge;
-  const certFile = new URL('ca-combined.pem', store);
-  const make = ({ name, keys, issuer, signer, days, extensions }) => {
-    const cert = pki.createCertificate();
-    cert.publicKey = keys.publicKey;
-    cert.serialNumber = '01' + randomBytes(15).toString('hex');
-    cert.validity.notBefore = new Date(Date.now() - 86400000);
-    cert.validity.notAfter = new Date(Date.now() + days * 86400000);
-    cert.setSubject([{ name: 'commonName', value: name }]);
-    cert.setIssuer(issuer?.subject.attributes ?? cert.subject.attributes);
-    cert.setExtensions(extensions);
-    cert.sign(signer ?? keys.privateKey, forge.md.sha256.create());
-    return cert;
-  };
-  let root, rootKey;
-  try {
-    const pem = await readFile(certFile, 'utf8');
-    root = pki.certificateFromPem(pem);
-    rootKey = pki.privateKeyFromPem(pem.slice(pem.indexOf('-----BEGIN RSA PRIVATE KEY-----')));
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-    const keys = pki.rsa.generateKeyPair(2048);
-    root = make({
-      name: 'Giro di Costa LAN ' + randomBytes(3).toString('hex').toUpperCase(), keys, days: 1825,
-      extensions: [
-        { name: 'basicConstraints', cA: true, pathLenConstraint: 0, critical: true },
-        { name: 'keyUsage', keyCertSign: true, cRLSign: true, critical: true },
-        { name: 'subjectKeyIdentifier' }
-      ]
-    });
-    rootKey = keys.privateKey;
-    await writeFile(certFile, pki.certificateToPem(root) + pki.privateKeyToPem(rootKey), { mode: 0o600, flag: 'wx' });
-  }
-  const keys = pki.rsa.generateKeyPair(2048);
-  const leaf = make({
-    name: 'Giro di Costa Volante', keys, issuer: root, signer: rootKey, days: 30,
-    extensions: [
-      { name: 'basicConstraints', cA: false },
-      { name: 'keyUsage', digitalSignature: true, keyEncipherment: true, critical: true },
-      { name: 'extKeyUsage', serverAuth: true },
-      { name: 'subjectAltName', altNames: addresses.map(ip => ({ type: 7, ip })) }
-    ]
-  });
-  const der = Buffer.from(asn1.toDer(pki.certificateToAsn1(root)).getBytes(), 'binary');
-  const fingerprint = forge.md.sha256.create().update(der.toString('binary')).digest().toHex()
-    .match(/../g).join(' ').toUpperCase();
-  const id = root.serialNumber;
-  const uuid = (prefix) => prefix + '-' + id.slice(0, 4) + '-4' + id.slice(4, 7) + '-8' +
-    id.slice(7, 10) + '-' + id.slice(10, 22);
-  const mobileconfig = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>PayloadType</key><string>Configuration</string><key>PayloadVersion</key><integer>1</integer>
-<key>PayloadIdentifier</key><string>local.giro-di-costa.${id}</string>
-<key>PayloadUUID</key><string>${uuid('a04d5252')}</string>
-<key>PayloadDisplayName</key><string>${root.subject.getField('CN').value}</string>
-<key>PayloadContent</key><array><dict>
-<key>PayloadType</key><string>com.apple.security.root</string><key>PayloadVersion</key><integer>1</integer>
-<key>PayloadIdentifier</key><string>local.giro-di-costa.${id}.root</string>
-<key>PayloadUUID</key><string>${uuid('53d2ea0d')}</string>
-<key>PayloadDisplayName</key><string>${root.subject.getField('CN').value}</string>
-<key>PayloadCertificateFileName</key><string>giro-di-costa.cer</string>
-<key>PayloadContent</key><data>${der.toString('base64')}</data>
-</dict></array></dict></plist>`;
-  return {
-    der, mobile: mobileconfig, fingerprint,
-    tls: { key: pki.privateKeyToPem(keys.privateKey), cert: pki.certificateToPem(leaf) }
-  };
-}
-
-
-
-
-
-

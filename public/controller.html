@@ -6,7 +6,6 @@
   <meta name="theme-color" content="#122a34">
   <title>Volante · Giro di Costa</title>
   <link rel="stylesheet" href="/controller.css">
-  <script type="module" src="/controller.mjs"></script>
   <link rel="icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAABLSURBVFhH7c6xCQAgDETRjOAalo7lju4WsT2CaBMRfvGbg4NnpTZ/memQHYD/AT76cfpdAQAAAACAEKDHXfq9DQAAAAAAhIDMAACYUMZGPvnyTnEAAAAASUVORK5CYII=">
 </head>
 <body>
@@ -17,8 +16,30 @@
     <p>Gira il telefono in orizzontale, con un lato lungo in alto. Tienilo dritto con due mani, schermo verso di te, poi attiva il volante.</p>
     <label for="name">Nome pilota</label>
     <input id="name" maxlength="16" autocomplete="nickname" placeholder="Il tuo nome">
+    <section class="garage" id="garage" aria-labelledby="garageTitle">
+      <div class="garage-head">
+        <h2 id="garageTitle">Scegli il mezzo</h2>
+        <span id="garageSummary"></span>
+      </div>
+      <div class="vehicle-grid" id="vehicleChoices" role="group" aria-labelledby="garageTitle"></div>
+      <div class="garage-options">
+        <label>Motore<select id="engineChoice"></select></label>
+        <label>Pneumatici<select id="tireChoice"></select></label>
+      </div>
+      <p class="garage-desc" id="garageDesc"></p>
+      <div class="garage-stats" id="garageStats" aria-label="Prestazioni"></div>
+    </section>
     <button id="activate" type="button" disabled>Attiva il volante</button>
     <p id="message" role="status">Connessione alla sala…</p>
+    <div class="permission-help" id="permissionHelp" role="alert" hidden>
+      <h2 id="permissionTitle"></h2>
+      <p id="permissionLead"></p>
+      <ol id="permissionSteps"></ol>
+      <div class="permission-actions">
+        <button id="permissionRetry" type="button">Riprova</button>
+        <button id="permissionCopy" type="button" class="secondary" hidden>Copia link</button>
+      </div>
+    </div>
   </main>
   <main class="controls" id="controls" hidden aria-label="Volante">
     <button type="button" id="drift"><span aria-hidden="true">❯❯</span>Derapare</button>
@@ -26,6 +47,7 @@
     <div id="wheelStatus" class="wheel-status" role="status" hidden></div>
     <span class="visually-hidden">Ruota il telefono per curvare.</span>
   </main>
+  <script src="/garage-data.js"></script>
+  <script src="/controller.mjs"></script>
 </body>
 </html>
-

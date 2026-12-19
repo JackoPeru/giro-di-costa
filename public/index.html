@@ -24,8 +24,10 @@
         <p class="tagline">Il tuo telefono è il volante.</p>
         <div class="settings">
           <label id="trackChoice" hidden>Tracciato<select id="course"></select></label>
-          <label>Posti in gara<select id="slots">
-            <option>4</option><option>5</option><option>6</option><option>7</option><option>8</option>
+          <label id="cupChoice" hidden>Coppa<select id="cup"></select></label>
+          <label>Modalità<select id="format">
+            <option value="single" selected>Gara singola</option>
+            <option value="gp">Gran Premio · 4 gare</option>
           </select></label>
           <label>Grafica<select id="quality">
             <option value="auto" selected>Automatica</option>
@@ -35,7 +37,7 @@
           </select></label>
         </div>
         <div class="lobby-actions">
-          <button id="race" class="primary" type="button" disabled>Inizia gara <span aria-hidden="true">→</span></button>
+          <button id="race" class="primary" type="button" disabled><span id="raceLabel">Inizia gara</span> <span aria-hidden="true">→</span></button>
           <button id="demo" class="ghost" type="button" disabled>Prova con tastiera</button>
         </div>
         <p class="small" id="lobbyStatus" role="status">Apertura sala…</p>
@@ -43,20 +45,24 @@
       <section class="pit" aria-labelledby="joinTitle">
         <div class="pit-heading">
           <h2 id="joinTitle">Collega i telefoni</h2>
-          <span id="readyCount" class="count">0 / 4</span>
+          <span id="readyCount" class="count">0 / 8</span>
         </div>
         <div class="pairing">
-          <img id="qr" alt="QR per collegare il telefono" width="146" height="146">
+          <img id="qr" alt="QR per collegare il telefono" width="146" height="146" hidden>
           <div class="pairing-details">
-            <p>Stesso Wi-Fi del PC. Inquadra il QR e attiva il volante. In gara fai un <strong>doppio tocco su Derapare</strong> da dritto per usare l’oggetto.</p>
-            <label for="network">Rete locale</label>
+            <p>Stesso Wi-Fi del PC. Inquadra il QR, tocca <strong>Apri il volante</strong> e concedi il movimento. In gara fai un <strong>doppio tocco su Derapare</strong> da dritto per usare l’oggetto.</p>
+            <label id="networkLabel" for="network">Rete locale</label>
             <select id="network" aria-label="Rete locale" disabled></select>
             <a id="manual" target="_blank" rel="noopener" hidden>Apri sul telefono</a>
           </div>
         </div>
-        <details class="cert">
-          <summary>Impronta del certificato</summary>
-          <code id="fingerprint"></code>
+        <p id="pairingStatus" class="small" role="status" hidden></p>
+        <details id="caHelp" hidden>
+          <summary>Certificato locale per i telefoni</summary>
+          <p>Scarica il certificato solo se riconosci questo PC. Verifica l’impronta SHA-256 prima di installarlo e abilitarne l’attendibilità sul telefono.</p>
+          <a id="caDownload" download>Scarica il certificato CA locale per Android</a>
+          <a id="caProfile" download hidden>Scarica il profilo per iPhone</a>
+          <code id="caFingerprint"></code>
         </details>
         <ul id="drivers" class="drivers" aria-label="Posti in gara"></ul>
       </section>
@@ -73,11 +79,30 @@
     </div>
   </section>
   <section class="overlay" id="results" hidden aria-labelledby="finishTitle">
-    <div class="dialog">
+    <div class="dialog" id="resultDialog">
       <p class="track-name" id="finishTrack">BAIA DEL SOLE</p>
       <h2 id="finishTitle">Gara conclusa</h2>
+      <p class="finish-sub" id="finishSub" hidden></p>
+      <div class="gp-block" id="gpOverall" hidden>
+        <h3>Classifica generale</h3>
+        <table class="gp-table" aria-label="Classifica generale del Gran Premio">
+          <thead><tr><th>Pos</th><th>Pilota</th><th>Punti</th><th>Tempo</th><th>Giro veloce</th></tr></thead>
+          <tbody id="overallBody"></tbody>
+        </table>
+      </div>
+      <div class="gp-block" id="gpRound" hidden>
+        <h3 id="gpRoundTitle">Risultato gara</h3>
+        <table class="gp-table" aria-label="Risultato della gara">
+          <thead><tr><th>Pos</th><th>Pilota</th><th>Punti</th><th>Tempo</th><th>Giro veloce</th></tr></thead>
+          <tbody id="roundBody"></tbody>
+        </table>
+      </div>
       <ol class="standings" id="standings"></ol>
-      <button type="button" class="primary" id="again">Torna alla sala <span aria-hidden="true">↗</span></button>
+      <p class="gp-status" id="gpStatus" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="primary" id="next" hidden>Prossima gara <span aria-hidden="true">→</span></button>
+        <button type="button" class="primary" id="again">Torna alla sala <span aria-hidden="true">↗</span></button>
+      </div>
     </div>
   </section>
   <noscript>Attiva JavaScript per giocare a Giro di Costa.</noscript>
