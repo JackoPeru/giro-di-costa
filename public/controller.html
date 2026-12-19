@@ -10,17 +10,19 @@
 </head>
 <body>
   <main class="setup" id="setup">
-    <span class="mark">GIRO DI COSTA</span>
+    <div class="pad-heading"><span class="mark">GIRO DI COSTA</span><span id="padIdentity" class="pad-identity" hidden></span></div>
     <h1>Il tuo volante</h1>
-    <div class="wheel-guide" aria-hidden="true"><span>↶</span><i></i><span>↷</span></div>
-    <p>Gira il telefono in orizzontale, con un lato lungo in alto. Tienilo dritto con due mani, schermo verso di te, poi attiva il volante.</p>
+    <p class="pad-instruction">Tieni il telefono in orizzontale, schermo verso di te.</p>
+    <button id="activate" type="button" disabled>Attiva il volante</button>
+    <p id="message" role="status">Connessione alla sala…</p>
+    <div id="steeringPreview" class="steering-preview" hidden>
+      <span class="preview-wheel" aria-hidden="true"><i></i></span>
+      <span>Sterzo in diretta</span>
+    </div>
     <label for="name">Nome pilota</label>
     <input id="name" maxlength="16" autocomplete="nickname" placeholder="Il tuo nome">
-    <section class="garage" id="garage" aria-labelledby="garageTitle">
-      <div class="garage-head">
-        <h2 id="garageTitle">Scegli il mezzo</h2>
-        <span id="garageSummary"></span>
-      </div>
+    <details class="garage" id="garage">
+      <summary><span id="garageTitle">Garage</span> <span id="garageSummary"></span></summary>
       <div class="vehicle-grid" id="vehicleChoices" role="group" aria-labelledby="garageTitle"></div>
       <div class="garage-options">
         <label>Motore<select id="engineChoice"></select></label>
@@ -28,9 +30,7 @@
       </div>
       <p class="garage-desc" id="garageDesc"></p>
       <div class="garage-stats" id="garageStats" aria-label="Prestazioni"></div>
-    </section>
-    <button id="activate" type="button" disabled>Attiva il volante</button>
-    <p id="message" role="status">Connessione alla sala…</p>
+    </details>
     <div class="permission-help" id="permissionHelp" role="alert" hidden>
       <h2 id="permissionTitle"></h2>
       <p id="permissionLead"></p>
@@ -44,6 +44,7 @@
   <main class="controls" id="controls" hidden aria-label="Volante">
     <button type="button" id="drift"><span aria-hidden="true">❯❯</span>Derapare</button>
     <button type="button" id="gas"><span aria-hidden="true">▲</span>Accelerare</button>
+    <span id="wheelIdentity" class="pad-identity wheel-identity" hidden></span>
     <div id="wheelStatus" class="wheel-status" role="status" hidden></div>
     <span class="visually-hidden">Ruota il telefono per curvare.</span>
   </main>

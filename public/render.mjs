@@ -1800,21 +1800,22 @@ export function createRenderer(canvas) {
     pose(x,y,z,yaw,sx,sy,sz,roll); mesh.setMatrixAt(i,matrix);
   }
   function karts(racers,time) {
-    let count=0,shields=0;
+    let count=0,shields=0,shadowCount=0;
     for(let i=0;i<racers.length;i++) {
-      const r=racers[i]; trackAt(r.s,p);
+      const r=racers[i],kart=kartObjects[i],{group,body}=kart;
+      group.visible=!r.retired;
+      if(r.retired) continue;
+      trackAt(r.s,p);
       const x=p.x+p.rx*r.offset,z=p.z+p.rz*r.offset,y=p.y+.058;
       const slip=r.slip||0, spinTurn=r.spin>0?r.spin*TAU*2:0;
       const yaw=Math.atan2(p.tx,p.tz)-Math.atan2(r.lateral,Math.max(8,r.speed))*.85-slip+spinTurn;
       const lean=-slip*.14;
-      const kart=kartObjects[i],{group,body}=kart;
       const wanted=KART_VARIANTS.includes(r.loadout?.vehicle)?r.loadout.vehicle:'classico';
       if(kart.variant!==wanted) {
         body.geometry=kartGeometry[wanted][0]; kart.detail.geometry=kartGeometry[wanted][1]; kart.variant=wanted;
       }
-      group.visible=true;
       pose(x,y,z,yaw,1,1,1,lean); group.matrix.copy(matrix); group.matrixWorldNeedsUpdate=true;
-      transform(shadows,i,x,y-.008,z,yaw);
+      transform(shadows,shadowCount++,x,y-.008,z,yaw);
       if(r.star>0) {
         starColor.setHSL((time*1.6+i*.11)%1,.9,.6);
         body.material.color.copy(starColor);
@@ -1837,7 +1838,7 @@ export function createRenderer(canvas) {
       }
     }
     for(let i=racers.length;i<kartObjects.length;i++) kartObjects[i].group.visible=false;
-    shadows.count=racers.length; shadows.instanceMatrix.needsUpdate=true;
+    shadows.count=shadowCount; shadows.instanceMatrix.needsUpdate=true;
     sparks.count=count; sparks.visible=count>0;
     if(count) { sparks.instanceMatrix.needsUpdate=true; sparks.instanceColor.needsUpdate=true; }
     bubbleMesh.count=shields;

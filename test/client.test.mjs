@@ -75,8 +75,8 @@ function environment() {
 }
 const messages = socket => socket.sent.filter(s => s.startsWith('{')).map(s => JSON.parse(s));
 const players = [
-  {id: 'a', name: 'Ada', color: '#ffb34e', connected: true, ready: true, loadout: garage.normalizeLoadout()},
-  {id: 'b', name: 'Bruno', color: '#38dfdd', connected: true, ready: true, loadout: garage.normalizeLoadout()}
+  {id: 'a', number:1, name: 'Ada', color: '#ffb34e', connected: true, ready: true, loadout: garage.normalizeLoadout()},
+  {id: 'b', number:2, name: 'Bruno', color: '#38dfdd', connected: true, ready: true, loadout: garage.normalizeLoadout()}
 ];
 async function shellCheck() {
   const e = environment(), {globals, find, sockets} = e;
@@ -85,7 +85,7 @@ async function shellCheck() {
   const starts = [], qualities = [];
   let finish;
   const game = {
-    selectCourse() {}, preview() {}, stop() {}, setInput() {},
+    selectCourse() {}, preview() {}, stop() {}, setInput() {}, setPaused() {},
     setQuality: q => qualities.push(q), start: grid => starts.push(grid)
   };
   const deps = {...gp, ...garage, ...courses, createGame: options => { finish = options.onFinish; return game; }};
@@ -192,20 +192,47 @@ async function gameCheck() {
     .replace(/import \{createRace,[\s\S]*?from '.\/track.mjs';/, '')
     .replace('export function createGame', 'function createGame');
   const createGame = vm.runInNewContext(
-    'const {createRace,stepRace,standings,raceResults,useItem,TRACK_LENGTH,LAPS,CURRENT_COURSE,selectCourse:selectTrack,createRenderer,viewLayout}=deps;\n' +
+    'const {createRace,stepRace,standings,raceResults,useItem,retireRacer,IDLE_RETIRE_AFTER,TRACK_LENGTH,LAPS,CURRENT_COURSE,selectCourse:selectTrack,createRenderer,viewLayout}=deps;\n' +
     code + '\ncreateGame',
     {...globals, deps, requestAnimationFrame, cancelAnimationFrame, performance: {now: () => now}}
   );
   const hud = new Element(), game = createGame({canvas: new Element(), hud, onFinish: value => { result = value; }});
   const grid = n => Array.from({length: n}, (_, i) => ({id: 'p' + i, name: 'P' + i, bot: false}));
   game.start(grid(1));
+  game.setInput('p0', {connected:true,gas:true});
+  for (let i = 0; i < 245; i++) tick(17);
+  const beforePause = {time:race.elapsed,s:race.humans[0].s};
+  game.setPaused(true);
+  for (let i = 0; i < 100; i++) {
+    game.setInput('p0', {connected:true,gas:true});
+    tick(100);
+  }
+  assert.equal(race.elapsed, beforePause.time);
+  assert.equal(race.humans[0].s, beforePause.s);
+  game.setPaused(false);
+  tick(17);
+  assert.equal(race.elapsed, beforePause.time);
+  game.setInput('p0', {connected:true,gas:true});
   for (let i = 0; i < 80; i++) tick(40);
+  assert.ok(race.elapsed > beforePause.time);
   assert.equal(qualities.at(-1), 'eco');
   game.setQuality('high');
   for (let i = 0; i < 80; i++) tick(40);
   assert.equal(qualities.at(-1), 'high');
   game.setQuality('auto'); game.start(grid(7));
   assert.equal(qualities.at(-1), 'eco');
+  game.start(grid(2));
+  game.setPaused(true);
+  assert.equal(game.retire('p1'), true);
+  assert.equal(game.retire('p1'), false);
+  assert.equal(game.retire('missing'), false);
+  assert.equal(race.humans[1].retired, true);
+  race.humans[0].finishTime=20;
+  assert.equal(game.finishRace(), true);
+  assert.equal(game.finishRace(), false);
+  for (let i = 0; i < 100; i++) tick(100);
+  assert.equal(result[0].time, 20);
+  assert.equal(result[1].time, null);
   game.start([{id: 'bot1', name: 'Uno', bot: true}, {id: 'bot2', name: 'Due', bot: true}]);
   race.countdown = 0; race.elapsed = 10000; race.racers[0].finishTime = 20;
   tick(17); tick(17);
@@ -226,7 +253,7 @@ async function phoneCheck() {
   vm.runInContext(await read('controller.mjs'), ctx);
   const ws = sockets[0];
   ws.open();
-  ws.receive({type: 'joined', player: players[0], phase: 'lobby'});
+  ws.receive({type: 'joined', player: {...players[0],ready:false}, phase: 'lobby'});
   find('engineChoice').value = 'ripresa'; find('engineChoice').emit('change');
   const first = messages(ws).at(-1).loadout;
   assert.equal(first.engine, 'ripresa');
@@ -239,16 +266,46 @@ async function phoneCheck() {
   find('activate').emit('click');
   window.emit('deviceorientation', {beta: 0, gamma: 90});
   assert.equal(messages(ws).at(-1).type, 'ready');
+  assert.equal(find('steeringPreview').hidden, false);
+  assert.match(find('padIdentity').textContent, /1/);
+  assert.equal(find('controls').hidden, true);
+  ws.receive({type:'room',phase:'race',paused:false});
   assert.equal(find('controls').hidden, false);
+  ws.receive({type:'room',phase:'race',paused:true});
+  assert.match(find('wheelStatus').textContent, /pausa/i);
+  const before = messages(ws).length;
+  find('gas').emit('touchstart',{changedTouches:[{identifier:1}]});
+  assert.equal(messages(ws).length,before);
+  assert.equal(find('gas').classList.contains('pressed'),false);
+  ws.receive({type:'room',phase:'race',paused:false});
   ws.receive({type: 'room', phase: 'intermission'});
   assert.equal(find('setup').hidden, false);
+  assert.equal(find('steeringPreview').hidden, false);
+  assert.equal(messages(ws).some(m => m.type === 'not-ready'), false);
+  ws.receive({type:'room',phase:'race',paused:false});
+  assert.equal(find('controls').hidden,false);
+  assert.equal(messages(ws).filter(m=>m.type==='ready').length,1);
+  ws.receive({type: 'room', phase: 'intermission'});
+  find('engineChoice').value = 'allungo';
+  find('engineChoice').emit('change');
   assert.equal(messages(ws).some(m => m.type === 'not-ready'), true);
+  const modified = messages(ws).at(-1).loadout;
+  ws.receive({type:'garage',loadout:modified});
+  assert.equal(find('activate').disabled,false);
+  find('activate').emit('click');
+  assert.equal(messages(ws).filter(m=>m.type==='ready').length,2);
   ws.close();
   timers.at(-1)();
   const reconnect = sockets.at(-1); reconnect.open();
-  reconnect.receive({type: 'joined', player: {...players[0], loadout: second}, phase: 'intermission'});
-  assert.equal(find('engineChoice').value, 'ripresa');
+  reconnect.receive({type: 'joined', player: {...players[0], ready:false, loadout:modified}, phase: 'intermission'});
+  assert.equal(find('engineChoice').value, 'allungo');
   assert.equal(find('tireChoice').value, 'derapata');
+  assert.equal(find('activate').disabled,false);
+  find('activate').emit('click');
+  reconnect.receive({type:'room',phase:'race',paused:false,playing:false});
+  assert.equal(find('controls').hidden,true);
+  assert.equal(find('activate').disabled,true);
+  assert.match(find('message').textContent,/Gara in corso/);
 }
 test('lobby e GP seguono la conferma della sala, le riserve e la riconnessione', shellCheck);
 test('la grafica automatica scende a Leggera e il risultato resta fermo dopo il timeout', gameCheck);

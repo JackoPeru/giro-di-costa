@@ -51,6 +51,13 @@ let demoMode = false;
 let renderFailed = false;
 let series = null;
 let roundEntries = [];
+let paused = false, resumeTimer = null;
+const retired = new Set();
+const retireChoice = find('#retireChoice');
+const retireButton = find('#retire');
+const endRound = find('#endRound');
+const stay = find('#stay');
+const pauseHint = find('#pauseHint');
 let phase = null, owned = false, locked = false, pending = null, notice = '';
 
 const isCup = () => format.value === 'gp';
@@ -262,12 +269,14 @@ function drawLobby() {
   else if (present.length > ready) status.textContent = 'In attesa che tutti attivino il volante.';
   else status.textContent = ready ? 'I posti liberi vengono riempiti dalla CPU.' : 'Tastiera: ↑ accelera · ← / → sterzano · Spazio derapa · E oggetto.';
   drivers.replaceChildren(...Array.from({ length: gridSize }, (_, index) => {
-    const player = present[index];
+    const player = present.find(entry => entry.number === index + 1);
     const row = document.createElement('li');
     row.className = 'driver';
     row.dataset.ready = String(!!player?.ready);
-    if (player) row.style.setProperty('--driver', player.color);
+    row.style.setProperty('--driver', player?.color ?? colors[index]);
     const dot = document.createElement('b');
+    dot.className = 'driver-number';
+    dot.textContent = String(index + 1);
     const name = document.createElement('span');
     const state = document.createElement('small');
     name.textContent = player?.name ?? ('Posto ' + (index + 1));
@@ -296,19 +305,22 @@ function botLoadout(index) {
 
 function fillGrid(demoRace) {
   const grid = demoRace ?
-    [{ id: keyboardId, name: 'Tu', color: colors[0], bot: false, loadout: normalizeLoadout() }] :
+    [{ id: keyboardId, number: 1, name: 'Tu', color: colors[0], bot: false, loadout: normalizeLoadout() }] :
     roster.filter(player => player.connected && player.ready).map(player =>
       ({ ...player, bot: false, loadout: normalizeLoadout(player.loadout) }));
   const aiNames = ['Ginepro', 'Menta', 'Tramonto', 'Marea', 'Limone', 'Cobalto', 'Corallo', 'Libeccio'];
   while (grid.length < gridSize) {
     const index = grid.length;
     const color = colors.find(candidate => !grid.some(player => player.color === candidate));
-    grid.push({ id: 'bot-' + index, name: aiNames[index], color, bot: true, loadout: botLoadout(index) });
+    const number = colors.indexOf(color) + 1;
+    grid.push({ id: 'bot-' + index, number, name: aiNames[index], color, bot: true, loadout: botLoadout(index) });
   }
   return grid;
 }
 
 function enterRace(entries, demoRace) {
+  resetPause();
+  retired.clear();
   mode = 'race';
   applyQuality();
   demoMode = demoRace;
@@ -339,10 +351,13 @@ function requestStart(entries, demoRace, nextSeries = null) {
 function startRound() {
   if (!series || mode !== 'results' || next.disabled || pending ||
     phase !== 'intermission' || !owned) return;
-  requestStart(roundGrid(series, roster), false, series);
+  const grid = roundGrid(series, roster).map((entry, index) => ({ ...entry, number: series.grid[index].number }));
+  requestStart(grid, false, series);
 }
 
 function enterLobby(release = true, focus = true) {
+  resetPause();
+  retired.clear();
   mode = 'lobby';
   pending = null;
   applyQuality();
@@ -402,7 +417,17 @@ function gpRow(place, name, color, points, time, bestLap, bestCourse) {
   return row;
 }
 
+function overview(winner, label, score, nextCourse = '') {
+  find('#roundWinner').textContent = winner?.name || 'Nessun arrivo';
+  find('#scoreLabel').textContent = label;
+  find('#winnerScore').textContent = winner ? score : '—';
+  find('#nextInfo').hidden = !nextCourse;
+  find('#nextCourse').textContent = nextCourse;
+}
+
 function renderSingleResults(order) {
+  const winner = order.find(player => player.time != null);
+  overview(winner, 'Tempo', winner ? clock(winner.time) : '');
   finishTitle.textContent = 'Gara conclusa';
   finishSub.hidden = true;
   finishSub.textContent = '';
@@ -425,7 +450,7 @@ function renderSingleResults(order) {
     row.append(dot, title, duration);
     return row;
   }));
-  again.focus();
+  again.focus({ preventScroll: true });
 }
 
 function renderGrandPrix(order) {
@@ -434,10 +459,14 @@ function renderGrandPrix(order) {
   const roundNumber = series.rounds.length;
   const finished = roundNumber >= total;
   const table = grandPrixStandings(series);
+  const cupWinner = table[0]?.points ? table[0] : null;
+  const winner = finished ? cupWinner : round.results.find(entry => entry.place === 1);
+  overview(winner, finished ? 'Punti totali' : 'Punti della manche', winner ? winner.points + ' pt' : '',
+    finished ? '' : courseName(series.cup.courses[roundNumber]));
   finishTitle.textContent = finished ? 'Gran Premio concluso' : 'Gara ' + roundNumber + ' di ' + total;
   finishSub.hidden = false;
   finishSub.textContent = finished
-    ? table[0].name + ' vince ' + series.cup.name + ' con ' + table[0].points + ' punti'
+    ? series.cup.name
     : series.cup.name + ' · ' + roundNumber + ' di ' + total + ' gare';
   resultDialog.classList.add('wide');
   standings.hidden = true;
@@ -454,20 +483,22 @@ function renderGrandPrix(order) {
     next.hidden = true;
     again.className = 'primary';
     gpStatus.hidden = true;
-    again.focus();
+    again.focus({ preventScroll: true });
   } else {
     send('intermission');
     next.hidden = false;
     again.className = 'ghost';
     refreshIntermission();
-    if (!next.disabled) next.focus(); else again.focus();
+    if (!next.disabled) next.focus({ preventScroll: true }); else again.focus({ preventScroll: true });
   }
 }
 
 function refreshIntermission() {
   if (mode !== 'results' || !series || series.rounds.length >= series.cup.courses.length) return;
-  const present = series.grid.filter(entry => roster.some(player => player.id === entry.id && player.connected));
+  const drivers = series.grid.filter(entry => !entry.bot);
+  const present = drivers.filter(entry => roster.some(player => player.id === entry.id && player.connected));
   const waiting = present.filter(entry => !roster.find(player => player.id === entry.id)?.ready);
+  const readyLabel = (present.length - waiting.length) + ' / ' + drivers.length + ' pronti.';
   const online = socket?.readyState === WebSocket.OPEN && phase === 'intermission' && owned;
   next.disabled = !game || !online || !present.length || waiting.length > 0 || !!pending;
   again.disabled = !!pending;
@@ -477,13 +508,17 @@ function refreshIntermission() {
   else if (pending) gpStatus.textContent = 'Avvio della prossima gara…';
   else if (notice) gpStatus.textContent = notice;
   else if (!present.length) gpStatus.textContent = 'In attesa che torni almeno un pilota del Gran Premio.';
-  else if (waiting.length) gpStatus.textContent = 'In attesa che riattivino il volante: ' + waiting.map(entry => entry.name).join(', ') + '.';
-  else gpStatus.textContent = 'Piloti presenti pronti. I posti assenti sono occupati da CPU di riserva. Prossima gara: ' +
-    courseName(series.cup.courses[series.rounds.length]) + '.';
+  else if (waiting.length) gpStatus.textContent = readyLabel + ' In attesa di ' + waiting.map(entry => entry.name).join(', ') + '.';
+  else if (present.length < drivers.length) gpStatus.textContent = readyLabel + ' CPU di riserva per i posti liberi.';
+  else gpStatus.textContent = readyLabel;
 }
 
 function finish(order) {
   if (mode !== 'race') return;
+  resetPause();
+  find('#resultDetails').open = false;
+  resultDialog.scrollTop = 0;
+  find('#results').scrollTop = 0;
   mode = 'results';
   again.disabled = false;
   raceExit.hidden = true;
@@ -509,15 +544,55 @@ function keyboard() {
   });
 }
 
-function toggleRaceMenu() {
-  if (mode !== 'race') return;
-  pause.hidden = !pause.hidden;
-  if (pause.hidden) raceExit.focus();
-  else {
-    keys.clear();
-    keyboard();
-    find('#stay').focus();
+function resetPause(notify = false) {
+  if (resumeTimer !== null) clearInterval(resumeTimer);
+  resumeTimer = null;
+  if (paused) {
+    paused = false;
+    game?.setPaused(false);
+    if (notify) send('resume');
   }
+  pause.hidden = true;
+}
+
+function updateRetireChoices() {
+  const humans = roundEntries.filter(entry => !entry.bot && !retired.has(entry.id));
+  retireChoice.replaceChildren(...humans.map(entry => {
+    const option = document.createElement('option');
+    option.value = entry.id;
+    option.textContent = (entry.number ? entry.number + ' · ' : '') + entry.name;
+    return option;
+  }));
+  retireButton.disabled = !humans.length;
+  retireChoice.disabled = !humans.length;
+}
+
+function toggleRaceMenu() {
+  if (mode !== 'race' || resumeTimer !== null) return;
+  if (!paused) {
+    if (!owned || !send('pause')) return;
+    paused = true;
+    game.setPaused(true);
+    keys.clear();
+    pause.hidden = false;
+    pauseHint.textContent = 'La gara è ferma per tutti.';
+    stay.disabled = endRound.disabled = false;
+    updateRetireChoices();
+    stay.focus({ preventScroll: true });
+    return;
+  }
+  const until = Date.now() + 3000;
+  stay.disabled = retireButton.disabled = retireChoice.disabled = endRound.disabled = true;
+  pauseHint.textContent = 'Ripresa tra 3…';
+  resumeTimer = setInterval(() => {
+    const seconds = Math.ceil((until - Date.now()) / 1000);
+    if (seconds > 0) {
+      pauseHint.textContent = 'Ripresa tra ' + seconds + '…';
+      return;
+    }
+    resetPause(true);
+    raceExit.focus({ preventScroll: true });
+  }, 100);
 }
 
 window.addEventListener('keydown', event => {
@@ -547,7 +622,20 @@ demo.addEventListener('click', () => {
 });
 next.addEventListener('click', startRound);
 raceExit.addEventListener('click', toggleRaceMenu);
-find('#stay').addEventListener('click', toggleRaceMenu);
+stay.addEventListener('click', toggleRaceMenu);
+retireButton.addEventListener('click', () => {
+  const entry = roundEntries.find(player => player.id === retireChoice.value && !player.bot);
+  if (!paused || resumeTimer !== null || !entry || !window.confirm('Ritirare ' + entry.name + ' dalla gara?')) return;
+  if (game.retire(entry.id)) {
+    retired.add(entry.id);
+    updateRetireChoices();
+    pauseHint.textContent = entry.name + ' si è ritirato.';
+  } else pauseHint.textContent = 'Il pilota non può essere ritirato.';
+});
+endRound.addEventListener('click', () => {
+  if (!paused || resumeTimer !== null || !window.confirm('Terminare la gara? I piloti ancora in pista risulteranno ritirati.')) return;
+  if (game.finishRace()) resetPause(true);
+});
 find('#leave').addEventListener('click', () => enterLobby());
 again.addEventListener('click', () => { if (!pending) enterLobby(); });
 quality.addEventListener('change', () => {

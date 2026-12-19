@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { COURSES } from '../public/courses.mjs';
 import { VEHICLES, vehicleStats } from '../public/garage.mjs';
 import { createGrandPrix, grandPrixStandings, recordRound, roundGrid } from '../public/grand-prix.mjs';
-import { createRace, raceResults, selectCourse, stepRace } from '../public/track.mjs';
+import { createRace, IDLE_RETIRE_AFTER, raceResults, retireRacer, selectCourse, stepRace } from '../public/track.mjs';
 
 const drivers = Array.from({ length: 8 }, (_, i) => ({
   id: 'driver-' + i, name: 'Pilota ' + (i + 1), bot: i >= 2,
@@ -58,4 +58,26 @@ test('GP conta ritiri, riserve e punti senza perdere l’identità dei piloti', 
   assert.equal(retired.points, 0);
   recordRound(series, resultsFor(third), third);
   assert.throws(() => recordRound(series, [], third), /concluso/);
+});
+
+test('ritiro manuale e sosta prolungata tengono in gara i piloti in movimento', () => {
+  selectCourse('1');
+  const race=createRace(drivers);
+  race.countdown=0;
+  const [idle, active]=race.humans;
+  const controls=new Map([
+    [idle.id,{connected:true,gas:false}],
+    [active.id,{connected:true,gas:true}]
+  ]);
+  for(let n=0;n<60*(IDLE_RETIRE_AFTER+1);n++) stepRace(race,1/60,controls);
+  assert.equal(idle.retired,true);
+  assert.equal(active.retired,false);
+  assert.ok(active.s>100);
+  assert.equal(retireRacer(race,idle.id),false);
+  assert.equal(retireRacer(race,race.racers[2].id),false);
+  assert.equal(retireRacer(race,active.id),true);
+  const position=active.s;
+  for(let n=0;n<120;n++) stepRace(race,1/60,controls);
+  assert.equal(active.s,position);
+  assert.equal(raceResults(race).find(row=>row.id===active.id).time,null);
 });

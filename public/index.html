@@ -72,10 +72,15 @@
   <button type="button" class="race-exit ghost" id="raceExit" hidden title="Menu gara (Esc)">Menu</button>
   <section class="overlay" id="pause" hidden aria-labelledby="pauseTitle">
     <div class="dialog">
-      <h2 id="pauseTitle">Menu gara</h2>
-      <p>La gara continua anche con il menu aperto.</p>
-      <button type="button" class="primary" id="stay">Torna in pista</button>
-      <button type="button" class="ghost" id="leave">Torna alla sala</button>
+      <h2 id="pauseTitle">Gara in pausa</h2>
+      <p id="pauseHint" role="status">La gara è ferma per tutti.</p>
+      <div id="pauseActions">
+        <button type="button" class="primary" id="stay">Torna in pista</button>
+        <label class="pause-choice">Pilota<select id="retireChoice"></select></label>
+        <button type="button" class="ghost" id="retire">Ritira pilota</button>
+        <button type="button" class="ghost" id="endRound">Termina gara</button>
+        <button type="button" class="ghost" id="leave">Torna alla sala</button>
+      </div>
     </div>
   </section>
   <section class="overlay" id="results" hidden aria-labelledby="finishTitle">
@@ -83,26 +88,34 @@
       <p class="track-name" id="finishTrack">BAIA DEL SOLE</p>
       <h2 id="finishTitle">Gara conclusa</h2>
       <p class="finish-sub" id="finishSub" hidden></p>
-      <div class="gp-block" id="gpOverall" hidden>
-        <h3>Classifica generale</h3>
-        <table class="gp-table" aria-label="Classifica generale del Gran Premio">
-          <thead><tr><th>Pos</th><th>Pilota</th><th>Punti</th><th>Tempo</th><th>Giro veloce</th></tr></thead>
-          <tbody id="overallBody"></tbody>
-        </table>
+      <div class="result-overview" id="resultOverview">
+        <div><small>Vincitore</small><strong id="roundWinner"></strong></div>
+        <div><small id="scoreLabel">Punti</small><strong id="winnerScore"></strong></div>
+        <div id="nextInfo" hidden><small>Prossima gara</small><strong id="nextCourse"></strong></div>
       </div>
-      <div class="gp-block" id="gpRound" hidden>
-        <h3 id="gpRoundTitle">Risultato gara</h3>
-        <table class="gp-table" aria-label="Risultato della gara">
-          <thead><tr><th>Pos</th><th>Pilota</th><th>Punti</th><th>Tempo</th><th>Giro veloce</th></tr></thead>
-          <tbody id="roundBody"></tbody>
-        </table>
-      </div>
-      <ol class="standings" id="standings"></ol>
       <p class="gp-status" id="gpStatus" role="status" hidden></p>
       <div class="dialog-actions">
         <button type="button" class="primary" id="next" hidden>Prossima gara <span aria-hidden="true">→</span></button>
         <button type="button" class="primary" id="again">Torna alla sala <span aria-hidden="true">↗</span></button>
       </div>
+      <details class="result-details" id="resultDetails">
+        <summary>Classifiche dettagliate</summary>
+        <div class="gp-block" id="gpOverall" hidden>
+          <h3>Classifica generale</h3>
+          <table class="gp-table" aria-label="Classifica generale del Gran Premio">
+            <thead><tr><th>Pos</th><th>Pilota</th><th>Punti</th><th>Tempo</th><th>Giro veloce</th></tr></thead>
+            <tbody id="overallBody"></tbody>
+          </table>
+        </div>
+        <div class="gp-block" id="gpRound" hidden>
+          <h3 id="gpRoundTitle">Risultato gara</h3>
+          <table class="gp-table" aria-label="Risultato della gara">
+            <thead><tr><th>Pos</th><th>Pilota</th><th>Punti</th><th>Tempo</th><th>Giro veloce</th></tr></thead>
+            <tbody id="roundBody"></tbody>
+          </table>
+        </div>
+        <ol class="standings" id="standings"></ol>
+      </details>
     </div>
   </section>
   <noscript>Attiva JavaScript per giocare a Giro di Costa.</noscript>

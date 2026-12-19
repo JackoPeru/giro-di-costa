@@ -24,6 +24,10 @@
   var garageSummary = document.querySelector('#garageSummary');
   var garageDesc = document.querySelector('#garageDesc');
   var garageStats = document.querySelector('#garageStats');
+  var steeringPreview = document.querySelector('#steeringPreview');
+  var previewWheel = document.querySelector('.preview-wheel');
+  var padIdentity = document.querySelector('#padIdentity');
+  var wheelIdentity = document.querySelector('#wheelIdentity');
   var permissionHelp = document.querySelector('#permissionHelp');
   var permissionTitle = document.querySelector('#permissionTitle');
   var permissionLead = document.querySelector('#permissionLead');
@@ -66,9 +70,12 @@
   var isEmbedded = /FBAN|FBAV|FB_IAB|Instagram|Line\/|WhatsApp|MicroMessenger|Snapchat|TikTok|musical_ly|GSA\/|; wv\)/i.test(ua);
   var isOtherIOS = isIOS && /CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|YaBrowser|DuckDuckGo/i.test(ua);
   var phase = 'lobby';
+  var paused = false;
+  var playing = false;
   var loadout = readStoredGarage() || normalizeGarage();
   var garageDirty = false;
   var garageSent = null;
+  var notReadyPending = false;
   var pointers = {};
 
   function hasOwn(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
@@ -285,7 +292,8 @@
     var vehicle = findVehicle(loadout.vehicle);
     engineChoice.value = loadout.engine;
     tireChoice.value = loadout.tires;
-    garageSummary.textContent = vehicle.name;
+    garageSummary.textContent = vehicle.name + ' · ' + choiceName(engines, loadout.engine) +
+      ' · ' + choiceName(tires, loadout.tires);
     garageDesc.textContent = vehicle.description;
     var stats = statsOf(loadout);
     var rows = [];
@@ -307,19 +315,35 @@
     }
     replaceNodeChildren(garageStats, rows);
   }
+  function choiceName(choices, id) {
+    for (var i = 0; i < choices.length; i++) if (choices[i].id === id) return choices[i].name;
+    return choices[0].name;
+  }
   function setGarage(change) {
-    loadout = normalizeGarage({
+    if (phase === 'race') { renderGarage(); return; }
+    var next = normalizeGarage({
       vehicle: change.vehicle || loadout.vehicle,
       engine: change.engine || loadout.engine,
       tires: change.tires || loadout.tires
     });
+    if (JSON.stringify(next) === JSON.stringify(loadout)) return;
+    if (active) {
+      active = false;
+      notReadyPending = !send({type: 'not-ready'});
+    }
+    loadout = next;
     garageDirty = true;
     activate.disabled = true;
     saveLoadout();
     renderGarage();
+    paintMode();
     flushGarage();
   }
   function flushGarage() {
+    if (notReadyPending) {
+      if (!send({type: 'not-ready'})) return;
+      notReadyPending = false;
+    }
     if (garageDirty && !garageSent && send({type: 'garage', loadout: loadout})) {
       garageSent = JSON.stringify(loadout);
     }
@@ -354,13 +378,13 @@
   }
 
   function status(text) {
-    if (message.textContent === text) return;
-    message.textContent = text;
+    if (message.textContent !== text) message.textContent = text;
     wheelStatus.textContent = text;
     wheelStatus.hidden = !text;
   }
 
   function updateInput() {
+    if (!playing || !active || paused) return;
     var hasSample = active && !document.hidden && performance.now() - lastSample < 500;
     send({
       type: 'input',
@@ -377,29 +401,52 @@
     updateInput();
   }
 
-  function applyPhase(next) {
-    if (next !== 'lobby' && next !== 'race' && next !== 'intermission') return;
-    phase = next;
-    if (phase !== 'race' && active) enterGarage();
+  function paintMode() {
+    var driving = playing && active;
+    var spectating = phase === 'race' && !playing;
+    setup.hidden = driving;
+    controls.hidden = !driving;
+    document.body.classList[driving ? 'add' : 'remove']('driving');
+    steeringPreview.hidden = !calibrated;
+    activate.textContent = active ? 'Volante pronto' : calibrated ? 'Conferma e attiva' : 'Attiva il volante';
+    activate.disabled = spectating || active || activating || !socketOpen() || garageDirty || notReadyPending;
+    if (driving) {
+      orientControls();
+      lockLandscape();
+      status(paused ? 'Pausa' : '');
+    } else if (spectating) {
+      status('Gara in corso. Attendi la prossima partenza.');
+    } else if (active) {
+      status('Pronto. Attendi la prossima gara.');
+    } else if (calibrated && socketOpen() && !garageDirty) {
+      status('Sterza per provare. Conferma quando sei pronto.');
+    }
   }
 
-  function enterGarage() {
-    active = false;
-    activating = false;
-    calibrated = false;
-    listening = false;
-    clearTimeout(calibrateTimeout);
-    hidePermissionHelp();
-    window.removeEventListener('deviceorientation', onOrientation);
-    send({type: 'not-ready'});
-    releaseAll();
-    activate.disabled = !socketOpen() || garageDirty;
-    setup.hidden = false;
-    controls.hidden = true;
-    document.body.classList.remove('driving');
-    status(phase === 'intermission' ?
-      'Gara conclusa: scegli il mezzo, poi riattiva il volante per la prossima gara.' :
-      'Scegli il mezzo, poi attiva il volante.');
+  function applyPhase(next, roomPaused, inGrid) {
+    if (next !== 'lobby' && next !== 'race' && next !== 'intermission') return;
+    var previous = phase;
+    phase = next;
+    playing = phase === 'race' && inGrid !== false;
+    paused = phase === 'race' && !!roomPaused;
+    if (!playing || paused) releaseAll();
+    if (phase === 'lobby' && previous !== 'lobby') active = false;
+    paintMode();
+  }
+
+  function markReady() {
+    if ((phase === 'race' && !playing) || !socketOpen() || garageDirty || notReadyPending ||
+        !send({type: 'ready'})) return;
+    active = true;
+    paintMode();
+    preventSleep();
+  }
+
+  function showIdentity(player) {
+    if (!player.number) return;
+    padIdentity.textContent = wheelIdentity.textContent = 'Pilota ' + player.number;
+    padIdentity.style.backgroundColor = wheelIdentity.style.backgroundColor = player.color;
+    padIdentity.hidden = wheelIdentity.hidden = false;
   }
 
   function connect() {
@@ -434,16 +481,22 @@
         }
         garageSent = null;
         flushGarage();
-        activate.disabled = !socketOpen() || garageDirty || activating;
+        paintMode();
         return;
       }
       if (data.type === 'room') {
-        applyPhase(data.phase);
+        // A race can start just before a setup change reaches the server.
+        if (phase !== 'race' && data.phase === 'race' && data.playing === true && calibrated) {
+          active = true;
+          notReadyPending = false;
+        }
+        applyPhase(data.phase, data.paused, data.playing);
         return;
       }
       if (data.type !== 'joined') return;
       var resumed = data.player.id === id;
       id = data.player.id;
+      showIdentity(data.player);
       storageSet(sessionKey, id);
       var saved = readStoredGarage();
       if (!garageDirty) {
@@ -462,12 +515,15 @@
       try { document.documentElement.style.setProperty('--accent', data.player.color); } catch (e) {}
       activate.disabled = garageDirty || activating;
       reconnectMs = 250;
-      status('');
-      applyPhase(data.phase || 'lobby');
-      if (active) {
-        if (phase === 'race') send({type: 'ready'});
-        updateInput();
+      status('Scegli il mezzo, poi attiva il volante.');
+      // A reconnect in the same live race can retain its calibrated wheel.
+      if (active && resumed && data.phase === 'race' && data.playing !== false) {
+        send({type: 'ready'});
+      } else if (!data.player.ready) {
+        active = false;
       }
+      applyPhase(data.phase || 'lobby', data.paused, data.playing);
+      updateInput();
       flushGarage();
     });
     socket.addEventListener('close', function (event) {
@@ -508,15 +564,7 @@
       clearTimeout(calibrateTimeout);
       activating = false;
       hidePermissionHelp();
-      active = true;
-      setup.hidden = true;
-      controls.hidden = false;
-      document.body.classList.add('driving');
-      orientControls();
-      lockLandscape();
-      status('');
-      send({type: 'ready'});
-      preventSleep();
+      markReady();
     }
     lastSample = performance.now();
     var difference = roll - neutralAngle;
@@ -524,6 +572,7 @@
     var sign = angle > 0 ? 1 : (angle < 0 ? -1 : 0);
     var demand = sign * Math.min(1, Math.max(0, (Math.abs(angle) - .04) / .55));
     steer += (demand - steer) * .36;
+    if (!playing) previewWheel.style.transform = 'rotate(' + Math.round(steer * 75) + 'deg)';
   }
 
   function preventSleep() {
@@ -703,8 +752,14 @@
     }, 10000);
   }
   function startWheel() {
-    if (activating || garageDirty || !socketOpen()) return;
+    if ((phase === 'race' && !playing) || active || activating || garageDirty || notReadyPending || !socketOpen()) return;
     hidePermissionHelp();
+    if (calibrated) {
+      storageSet('giro-name', nameInput.value);
+      send({type: 'name', name: nameInput.value});
+      markReady();
+      return;
+    }
     var secure = window.isSecureContext;
     if (secure === false || (typeof secure === 'undefined' && location.protocol !== 'https:')) {
       status('Apri il volante dal link HTTPS del QR nella lobby.');
@@ -797,7 +852,7 @@
     (function (pedal, index) {
       if (hasPointer || !hasTouch) {
         pedal.addEventListener('pointerdown', function (event) {
-          if (event.button !== 0 || !active) return;
+          if (event.button !== 0 || !active || paused) return;
           event.preventDefault();
           var key = 'p' + event.pointerId;
           pressPedal(pedal, key);
@@ -812,32 +867,22 @@
           });
         }
       } else {
-        var touchKey = null;
+
         pedal.addEventListener('touchstart', function (event) {
-          if (!active) return;
+          if (!active || paused) return;
           if (event.preventDefault) event.preventDefault();
-          if (touchKey !== null) return;
-          var touch = event.changedTouches && event.changedTouches[0];
-          touchKey = 't' + (touch ? touch.identifier : 'x');
-          pressPedal(pedal, touchKey);
+          var touches = event.changedTouches || [];
+          for (var i = 0; i < touches.length; i++) pressPedal(pedal, 't' + touches[i].identifier);
         }, false);
         var endTouch = function (event) {
-          if (touchKey === null) return;
           var list = event.changedTouches || [];
-          for (var i = 0; i < list.length; i++) {
-            if ('t' + list[i].identifier === touchKey) {
-              var key = touchKey;
-              touchKey = null;
-              releasePedal(pedal, key);
-              return;
-            }
-          }
+          for (var i = 0; i < list.length; i++) releasePedal(pedal, 't' + list[i].identifier);
         };
         pedal.addEventListener('touchend', endTouch, false);
         pedal.addEventListener('touchcancel', endTouch, false);
         var mouseKey = 'm' + index;
         pedal.addEventListener('mousedown', function (event) {
-          if (!active) return;
+          if (!active || paused) return;
           if (event.button && event.button !== 0) return;
           if (event.preventDefault) event.preventDefault();
           pressPedal(pedal, mouseKey);
@@ -846,7 +891,7 @@
         pedal.addEventListener('mouseleave', function () { releasePedal(pedal, mouseKey); }, false);
       }
       pedal.addEventListener('keydown', function (event) {
-        if (event.key !== ' ' && event.key !== 'Spacebar' && event.key !== 'Enter') return;
+        if (!active || paused || (event.key !== ' ' && event.key !== 'Spacebar' && event.key !== 'Enter')) return;
         event.preventDefault();
         pedal.classList.add('pressed');
         updateInput();
@@ -873,7 +918,7 @@
   });
   setInterval(function () {
     flushGarage();
-    if (!active) return;
+    if (!active || !playing || paused) return;
     if (socketOpen() && !denied) {
       var stale = performance.now() - lastSample > 500;
       if (stale) releaseAll();

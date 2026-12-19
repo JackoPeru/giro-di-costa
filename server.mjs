@@ -158,7 +158,9 @@ const hosts = new Set();
 const players = new Map();
 let lockOwner;
 let phase = 'lobby';
+let paused = false;
 let cupParticipants = new Set();
+let raceParticipants = new Set();
 
 function send(socket, value) {
   if (socket.readyState !== WebSocket.OPEN) return;
@@ -170,32 +172,50 @@ function send(socket, value) {
 }
 
 const publicPlayer = player => ({
-  id: player.id, name: player.name, color: colors[player.slot], connected: !!player.socket, ready: player.ready,
+  id: player.id, number: player.slot + 1, name: player.name, color: colors[player.slot],
+  connected: !!player.socket, ready: player.ready,
   loadout: player.loadout
 });
 
 function setPhase(value) {
   if (value === phase) return;
   phase = value;
-  // Every return to the lobby or a Gran Premio pause reopens the phone garage:
-  // pads must activate the wheel again before the next race.
+  paused = false;
   if (phase !== 'race') {
+    raceParticipants.clear();
     for (const player of players.values()) {
-      if (player.ready || player.active) {
-        player.ready = false;
-        deactivate(player, !!player.socket);
-      }
+      if (phase === 'lobby') player.ready = false;
+      if (player.active) deactivate(player, !!player.socket);
     }
     roster();
   }
+  broadcastRoom();
+}
+
+function broadcastRoom() {
   for (const player of players.values()) {
-    if (player.socket) send(player.socket, { type: 'room', phase });
+    if (player.socket) send(player.socket, { type: 'room', ...padPhase(player) });
   }
   for (const host of hosts) sendPhase(host);
 }
 
+function padPhase(player) {
+  return { phase, paused, playing: phase === 'race' && raceParticipants.has(player.id) };
+}
+
 function sendPhase(socket) {
-  send(socket, { type: 'phase', phase, owned: lockOwner === socket, locked: !!lockOwner });
+  send(socket, { type: 'phase', phase, paused, owned: lockOwner === socket, locked: !!lockOwner });
+}
+
+function setRoomPaused(value) {
+  if (paused === value) return;
+  paused = value;
+  if (paused) {
+    for (const player of players.values()) {
+      if (player.active) deactivate(player, !!player.socket);
+    }
+  }
+  broadcastRoom();
 }
 
 function requestRace(socket, ids) {
@@ -214,6 +234,7 @@ function requestRace(socket, ids) {
     return 'I piloti sono cambiati. Controlla chi è pronto e riprova.';
   }
   if (firstRound) cupParticipants = new Set(ids);
+  raceParticipants = new Set(ids);
   lockOwner = socket;
   setPhase('race');
   return '';
@@ -292,6 +313,9 @@ function accept(req, transport, head, secure) {
         if (command === 'intermission' && lockOwner === socket && phase === 'race' && cupParticipants.size)
           setPhase('intermission');
         if (command === 'lobby' && lockOwner === socket) releaseRoom();
+        if (lockOwner === socket && phase === 'race' && (command === 'pause' || command === 'resume')) {
+          setRoomPaused(command === 'pause');
+        }
       });
       socket.on('close', () => {
         hosts.delete(socket);
@@ -323,7 +347,7 @@ function connectPad(socket, oldId) {
   deactivate(player, false);
   player.socket = socket;
   player.ready = false;
-  send(socket, { type: 'joined', player: publicPlayer(player), phase });
+  send(socket, { type: 'joined', player: publicPlayer(player), ...padPhase(player) });
   roster();
   socket.on('message', data => {
     if (player.socket !== socket) return;
@@ -342,6 +366,10 @@ function connectPad(socket, oldId) {
         if (choice.vehicle !== player.loadout.vehicle || choice.engine !== player.loadout.engine ||
           choice.tires !== player.loadout.tires) {
           player.loadout = choice;
+          if (phase === 'intermission' && player.ready) {
+            player.ready = false;
+            deactivate(player, !!player.socket);
+          }
           roster();
         }
       }
@@ -355,11 +383,13 @@ function connectPad(socket, oldId) {
       return;
     }
     if (value.type === 'ready' && !player.ready) {
+      if (phase === 'race' && !raceParticipants.has(player.id)) return;
       player.ready = true;
       roster();
       return;
     }
-    if (!player.ready || value.type !== 'input' || !Number.isFinite(value.steer) ||
+    if (paused || (phase === 'race' && !raceParticipants.has(player.id)) ||
+      !player.ready || value.type !== 'input' || !Number.isFinite(value.steer) ||
       typeof value.gas !== 'boolean' || typeof value.drift !== 'boolean') return;
     const now = Date.now();
     if (now - (player.lastInput ?? 0) < 12 && (value.gas || value.drift)) return;

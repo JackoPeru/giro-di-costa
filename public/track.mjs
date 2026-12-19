@@ -3,6 +3,7 @@ import {COURSES,sampleCourse} from './courses.mjs';
 import {normalizeLoadout, vehicleStats} from './garage.mjs';
 
 export const COUNTDOWN = 3;
+export const IDLE_RETIRE_AFTER = 45;
 export let HALF_WIDTH, LAPS, TRACK_LENGTH, CURRENT_COURSE;
 const N = 2048;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -112,30 +113,30 @@ function hitRacer(r, kind, duration) {
 function racerAhead(race, r) {
   let best = null;
   for (const other of race.racers)
-    if (other !== r && other.finishTime === null && other.s > r.s && (!best || other.s < best.s)) best = other;
+    if (other !== r && !other.retired && other.finishTime === null && other.s > r.s && (!best || other.s < best.s)) best = other;
   return best;
 }
 function racerBehind(race, r) {
   let best = null;
   for (const other of race.racers)
-    if (other !== r && other.finishTime === null && other.s < r.s && (!best || other.s > best.s)) best = other;
+    if (other !== r && !other.retired && other.finishTime === null && other.s < r.s && (!best || other.s > best.s)) best = other;
   return best;
 }
 function raceLeader(race, exclude) {
   let best = null;
   for (const other of race.racers)
-    if (other !== exclude && other.finishTime === null && (!best || other.s > best.s)) best = other;
+    if (other !== exclude && !other.retired && other.finishTime === null && (!best || other.s > best.s)) best = other;
   return best;
 }
 export function useItem(race, r) {
-  if (!race || !r || !r.item || race.done || r.finishTime !== null || r.spin > 0) return false;
+  if (!race || !r || !r.item || race.done || r.retired || r.finishTime !== null || r.spin > 0) return false;
   const item = r.item;
   if (item === 'turbo') r.boost = Math.max(r.boost, TURBO_TIME);
   else if (item === 'star') { r.star = Math.max(r.star, STAR_TIME); r.slowed = 0; }
   else if (item === 'shield') r.shield = Math.max(r.shield, SHIELD_TIME);
   else if (item === 'storm') {
     for (const other of race.racers) {
-      if (other === r || other.finishTime !== null) continue;
+      if (other === r || other.retired || other.finishTime !== null) continue;
       hitRacer(other, 'slow', SLOW_TIME);
     }
   } else if (item === 'snowball') {
@@ -162,11 +163,12 @@ export function createRace(slots) {
     const loadout = normalizeLoadout(slot.loadout);
     return {
       id: slot.id, name: String(slot.name ?? 'Pilota'), color: slot.color || '#ff735e', bot: !!slot.bot, index,
+      number: slot.number ?? index + 1,
       loadout, stats: vehicleStats(loadout), lapIndex: null, lapStart: null, bestLap: null,
       s: -2.8 - Math.floor(index / 2) * 3.2, offset: index % 2 ? 2.15 : -2.15,
       speed: 0, lateral: 0, steer: 0, drifting: false, driftDir: 0, driftBlend: 0, slip: 0, charge: 0, boost: 0, wallCooldown: 0,
       item: null, itemAge: 0, star: 0, shield: 0, slowed: 0, spin: 0,
-      finishTime: null, lostFor: 0
+      finishTime: null, lostFor: 0, idleFor: 0, retired: false
     };
   });
   const seed = (slots.seed ?? (typeof window !== 'undefined'
@@ -177,6 +179,17 @@ export function createRace(slots) {
       boxes.push({ s: TRACK_LENGTH * fraction, offset: HALF_WIDTH * lateral, active: true, respawn: 0 });
   return {racers, humans: racers.filter(r => !r.bot), countdown: COUNTDOWN, elapsed: 0,
     firstHumanFinish: null, done: false, boxes, hazards: [], shots: [], rng: seedRng(seed)};
+}
+
+export function retireRacer(race, id) {
+  if (!race || race.done) return false;
+  const racer = race.humans.find(entry => entry.id === id);
+  if (!racer || racer.retired || racer.finishTime !== null) return false;
+  racer.retired = true;
+  racer.speed = racer.lateral = 0;
+  racer.drifting = false;
+  racer.item = null;
+  return true;
 }
 
 function drive(r, dt, input) {
@@ -292,8 +305,10 @@ export function stepRace(race, dt, inputs = new Map()) {
     }
   }
   for (const r of race.racers) {
+    if (r.retired) continue;
     const old = r.s;
-    drive(r, dt, inputs.get(r.id));
+    const control = inputs.get(r.id);
+    drive(r, dt, control);
     if (r.finishTime === null && r.s > old) {
       // Only consecutive line crossings form a timed lap; the grid approach and teleports never do.
       if (old === 0 && race.elapsed === 0 && r.lapIndex === null) { r.lapIndex = 0; r.lapStart = 0; }
@@ -318,6 +333,10 @@ export function stepRace(race, dt, inputs = new Map()) {
       r.finishTime = race.elapsed + fraction * dt;
       if (!r.bot) race.firstHumanFinish = Math.min(race.firstHumanFinish ?? Infinity, r.finishTime);
     }
+    if (!r.bot && r.finishTime === null) {
+      r.idleFor = control?.connected && !control.gas && r.speed < 1 ? r.idleFor + dt : 0;
+      if (r.idleFor >= IDLE_RETIRE_AFTER && retireRacer(race, r.id)) continue;
+    }
     if (r.item) r.itemAge += dt;
     if (r.item || r.finishTime !== null || r.spin > 0) continue;
     for (const box of race.boxes) {
@@ -340,11 +359,11 @@ export function stepRace(race, dt, inputs = new Map()) {
     shot.s += shot.speed * dt;
     if (shot.target) {
       const target = race.racers.find(r => r.id === shot.target);
-      if (target) shot.offset += clamp((target.offset - shot.offset) * 5, -(shot.big ? 12 : 9), shot.big ? 12 : 9) * dt;
+      if (target && !target.retired) shot.offset += clamp((target.offset - shot.offset) * 5, -(shot.big ? 12 : 9), shot.big ? 12 : 9) * dt;
     }
     const reach = shot.big ? 2.8 : SHOT_RADIUS, width = shot.big ? 2.3 : SHOT_LATERAL;
     for (const r of race.racers) {
-      if (r.id === shot.owner) continue;
+      if (r.retired || r.id === shot.owner) continue;
       const gap = Math.abs(wrap(shot.s - r.s + TRACK_LENGTH / 2, TRACK_LENGTH) - TRACK_LENGTH / 2);
       if (gap < reach && Math.abs(shot.offset - r.offset) < width) {
         hitRacer(r, 'spin');
@@ -360,7 +379,7 @@ export function stepRace(race, dt, inputs = new Map()) {
     hazard.life -= dt;
     hazard.arm = Math.max(0, hazard.arm - dt);
     for (const r of race.racers) {
-      if (hazard.arm > 0 && r.id === hazard.owner) continue;
+      if (r.retired || (hazard.arm > 0 && r.id === hazard.owner)) continue;
       const gap = Math.abs(wrap(hazard.s - r.s + TRACK_LENGTH / 2, TRACK_LENGTH) - TRACK_LENGTH / 2);
       if (gap < 1.5 && Math.abs(hazard.offset - r.offset) < HAZARD_LATERAL) {
         hitRacer(r, 'spin');
@@ -373,6 +392,7 @@ export function stepRace(race, dt, inputs = new Map()) {
   // Separate nearby karts, including those a lap apart.
   for (let i = 0; i < race.racers.length; i++) for (let j = i + 1; j < race.racers.length; j++) {
     const a = race.racers[i], b = race.racers[j];
+    if (a.retired || b.retired) continue;
     const ds = Math.abs(wrap(a.s - b.s + TRACK_LENGTH / 2, TRACK_LENGTH) - TRACK_LENGTH / 2);
     const dx = a.offset - b.offset;
     if (ds < 1.7 && Math.abs(dx) < 1.35) {
@@ -402,8 +422,7 @@ export function stepRace(race, dt, inputs = new Map()) {
     if (use) useItem(race, r);
   }
   race.elapsed += dt;
-  // La gara finisce solo quando tutti hanno tagliato il traguardo (o un telefono scollegato è ritirato).
-  if (race.racers.every(r => r.finishTime !== null || (!r.bot && r.lostFor >= 12))) race.done = true;
+  if (race.racers.every(r => r.finishTime !== null || r.retired || (!r.bot && r.lostFor >= 12))) race.done = true;
   if (!race.done && race.elapsed >= Math.max(240, TRACK_LENGTH * LAPS / 13)) race.done = true;
 }
 
@@ -412,6 +431,7 @@ export function standings(race) {
     if (a.finishTime !== null && b.finishTime !== null) return a.finishTime - b.finishTime;
     if (a.finishTime !== null) return -1;
     if (b.finishTime !== null) return 1;
+    if (a.retired !== b.retired) return a.retired ? 1 : -1;
     return b.s - a.s;
   });
 }

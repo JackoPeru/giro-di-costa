@@ -165,6 +165,7 @@ test('TLS locale verificato, garage, proprietà, riconnessione e round successiv
   endpoint.protocol = 'wss:';
   const pad = connect(endpoint, { ca, origin: padOrigin });
   const { player } = await pad.next(event => event.type === 'joined');
+  assert.equal(player.number, 1);
   desk.send({ type: 'start', ids: [player.id] });
   await desk.next(reply(false));
   const tuning = { vehicle: 'rally', engine: 'ripresa', tires: 'aderenza' };
@@ -174,21 +175,45 @@ test('TLS locale verificato, garage, proprietà, riconnessione e round successiv
   await desk.next(event => event.type === 'players' && event.players.some(p => p.id === player.id && p.ready));
   desk.send({ type: 'start', ids: [player.id] });
   await desk.next(reply(true));
-  await pad.next(event => event.type === 'room' && event.phase === 'race');
+  await pad.next(event => event.type === 'room' && event.phase === 'race' && event.playing);
   await secondDesk.next(phase('race', false));
   secondDesk.send({ type: 'start', ids: [] });
   await secondDesk.next(reply(false));
+
+  desk.send('pause');
+  await desk.next(event => phase('race', true)(event) && event.paused);
+  await pad.next(event => event.type === 'room' && event.phase === 'race' && event.paused);
+  pad.send({type:'input',steer:0.6,gas:true,drift:false});
+  await delay(50);
+  desk.send('resume');
+  await desk.next(event => phase('race', true)(event) && !event.paused);
+  await pad.next(event => event.type === 'room' && event.phase === 'race' && !event.paused);
+  pad.send({type:'input',steer:0.2,gas:true,drift:false});
+  const resumedInput=await desk.next(event => event.type === 'input' && event.id === player.id && event.input.gas);
+  assert.equal(resumedInput.input.steer,0.2);
 
   desk.send('intermission');
   await pad.next(event => event.type === 'room' && event.phase === 'intermission');
   desk.send({ type: 'start', ids: [] });
   await desk.next(reply(false));
-  pad.send({ type: 'ready' });
-  await desk.next(event => event.type === 'players' && event.players.some(p => p.id === player.id && p.ready && p.loadout.engine === 'ripresa'));
   desk.send({ type: 'start', ids: [player.id] });
   await desk.next(reply(true));
   await pad.next(event => event.type === 'room' && event.phase === 'race');
+
+  desk.send('intermission');
+  await pad.next(event => event.type === 'room' && event.phase === 'intermission');
+  pad.send({type:'garage',loadout:{...tuning,tires:'derapata'}});
+  await pad.next(event=>event.type==='garage' && event.loadout.tires==='derapata');
+  desk.send({ type: 'start', ids: [player.id] });
+  await desk.next(reply(false));
+  pad.send({ type: 'ready' });
+  await desk.next(event => event.type === 'players' && event.players.some(p => p.id === player.id && p.ready && p.loadout.tires === 'derapata'));
+  desk.send({ type: 'start', ids: [player.id] });
+  await desk.next(reply(true));
   await desk.close();
   await secondDesk.next(event => phase('lobby', false)(event) && !event.locked);
   await pad.next(event => event.type === 'room' && event.phase === 'lobby');
+  secondDesk.send({type:'start',ids:[]});
+  await secondDesk.next(reply(true));
+  await pad.next(event=>event.type==='room' && event.phase==='race' && event.playing===false);
 });

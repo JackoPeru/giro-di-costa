@@ -185,3 +185,30 @@ code { display: block; margin: .5rem 0 0; overflow-wrap: anywhere; }
   pointer-events: none;
 }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* Keep activation in view on both portrait and landscape phones. */
+.setup { width: calc(100% - 32px); max-width: 38rem; padding: 18px 0 24px; }
+.pad-heading { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.pad-identity { display: inline-block; border-radius: 1rem; padding: .2rem .65rem; background: #ffba68; color: #15252b; font-size: .75rem; font-weight: 900; }
+.setup h1 { margin: .35rem 0; font-size: 2rem; }
+.pad-instruction { margin: .3rem 0 .65rem; font-size: .9rem; line-height: 1.35; }
+#activate { display: block; width: 100%; min-height: 48px; }
+#message { margin: .4rem 0 .65rem; font-size: .82rem; line-height: 1.35; }
+.setup input { margin-bottom: .65rem; }
+details.garage { margin: .5rem 0; padding: .65rem .8rem; }
+.garage summary { line-height: 1.4; }
+.garage summary #garageSummary { font-size: .76rem; margin-left: .25rem; }
+.garage[open] .vehicle-grid { margin-top: .75rem; }
+.steering-preview { display: flex; align-items: center; gap: .65rem; margin: .6rem 0; color: #c6dcdd; font-size: .8rem; }
+.preview-wheel { position: relative; display: block; width: 44px; height: 44px; border: 3px solid var(--accent); border-radius: 50%; }
+.preview-wheel::before, .preview-wheel::after, .preview-wheel i { content: ''; position: absolute; background: var(--accent); }
+.preview-wheel::before { width: 82%; height: 3px; left: 9%; top: 46%; }
+.preview-wheel::after { width: 3px; height: 42%; left: 46%; top: 48%; }
+.preview-wheel i { width: 9px; height: 9px; border-radius: 50%; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.controls .wheel-identity { position: absolute; top: max(8px, var(--safe-top)); left: 50%; transform: translateX(-50%); pointer-events: none; }
+@media (max-height: 420px) {
+  .setup { padding: 8px 0 16px; }
+  .setup h1 { font-size: 1.55rem; margin: .2rem 0; }
+  .pad-instruction { margin: .15rem 0 .4rem; }
+  #activate { min-height: 42px; padding: .5rem .75rem; }
+}
