@@ -110,11 +110,35 @@ class Batch {
         Math.floor((p[i+2]+p[i+5]+p[i+8])/(3*size));
       if(!chunks.has(key)) chunks.set(key,new Batch());
       const b=chunks.get(key);
-      b.positions.push(...p.slice(i,i+9));
-      b.colors.push(...this.colors.slice(i,i+9));
+      for(let j=i;j<i+9;j++) { b.positions.push(p[j]); b.colors.push(this.colors[j]); }
     }
     return new Map([...chunks].map(([key,b])=>[key,b.geometry()]));
   }
+}
+const DRAW_GROUP_VERTICES=16*3;
+function prepareWorldGeometry(geometry) {
+  geometry.computeBoundingBox(); geometry.boundingBox.expandByScalar(.01);
+  const positions=geometry.getAttribute('position');
+  if(geometry.index || positions.count<=DRAW_GROUP_VERTICES) return;
+  const bounds=[],point=new THREE.Vector3();
+  for(let i=0;i<positions.count;) {
+    const box=new THREE.Box3(),end=Math.min(i+DRAW_GROUP_VERTICES,positions.count);
+    for(;i<end;i++) box.expandByPoint(point.fromBufferAttribute(positions,i));
+    bounds.push(box.expandByScalar(.01));
+  }
+  geometry.userData.drawBounds=bounds;
+}
+function worldInView(geometry,frustum) {
+  if(!frustum.intersectsSphere(geometry.boundingSphere)||!frustum.intersectsBox(geometry.boundingBox)) return false;
+  const bounds=geometry.userData.drawBounds;
+  if(!bounds) return true;
+  let start=0,end=bounds.length;
+  while(start<end&&!frustum.intersectsBox(bounds[start])) start++;
+  while(end>start&&!frustum.intersectsBox(bounds[end-1])) end--;
+  if(start===end) return false;
+  const first=start*DRAW_GROUP_VERTICES,count=Math.min(end*DRAW_GROUP_VERTICES,geometry.getAttribute('position').count)-first;
+  if(geometry.drawRange.start!==first||geometry.drawRange.count!==count) geometry.setDrawRange(first,count);
+  return true;
 }
 const BOX_FACES = [[0,1,2,3],[5,4,7,6],[4,0,3,7],[1,5,6,2],[3,2,6,7],[4,5,1,0]];
 function roadPoint(s, offset, rise=0) {
@@ -1865,25 +1889,34 @@ export function createRenderer(canvas) {
   atmosphere();
   function courseWorld() {
     if(CURRENT_COURSE.id==='5' && !coastMesh) {
-      if(!sceneryGeometry) sceneryGeometry=buildScenery();
+      if(!sceneryGeometry) { sceneryGeometry=buildScenery(); prepareWorldGeometry(sceneryGeometry); }
       coastMesh=new THREE.Mesh(sceneryGeometry,lit); scene.add(coastMesh);
     }
     if(coastMesh) coastMesh.visible=CURRENT_COURSE.id==='5';
     const group=new THREE.Group(),full=buildCourseWorld(),coarse=buildCourseWorld(true);
+    group.matrixAutoUpdate=group.matrixWorldAutoUpdate=false;
     for(const key of new Set([...full.keys(),...coarse.keys()])) {
-      const detail=full.get(key),low=coarse.get(key);
-      const mesh=new THREE.Mesh(detail||low,key.startsWith('glow:')?luminous:lit);
-      mesh.userData.detail=detail||low; mesh.userData.coarse=low||detail;
+      const detail=full.get(key)||coarse.get(key),low=coarse.get(key)||detail;
+      prepareWorldGeometry(detail);
+      if(low!==detail) prepareWorldGeometry(low);
+      const mesh=new THREE.Mesh(detail,key.startsWith('glow:')?luminous:lit);
+      // Static chunks and their bounds are already in world space.
+      mesh.matrixAutoUpdate=mesh.matrixWorldAutoUpdate=false; mesh.frustumCulled=false;
+      mesh.userData.detail=detail; mesh.userData.coarse=low;
       group.add(mesh);
     }
     return group;
   }
-  function worldDetail(camera,views) {
+  function worldDetail(camera,views,frustum) {
     const distance=quality==='high'?480:quality==='balanced'?290:views>=7?145:views>=4?185:235;
-    for(const mesh of world.children) {
+    if(coastMesh && CURRENT_COURSE.id==='5') coastMesh.visible=worldInView(coastMesh.geometry,frustum);
+    for(let i=0;i<world.children.length;i++) {
+      const mesh=world.children[i];
       const full=mesh.userData.detail,low=mesh.userData.coarse,sphere=full.boundingSphere;
       const limit=distance+sphere.radius;
-      mesh.geometry=camera.position.distanceToSquared(sphere.center)>limit*limit?low:full;
+      const geometry=camera.position.distanceToSquared(sphere.center)>limit*limit?low:full;
+      mesh.geometry=geometry;
+      mesh.visible=worldInView(geometry,frustum);
     }
   }
   let world=courseWorld();
@@ -1897,6 +1930,7 @@ export function createRenderer(canvas) {
   });
   const shadows=new THREE.InstancedMesh(shadowGeometry,
     new THREE.MeshBasicMaterial({color:0x101923,vertexColors:true,transparent:true,opacity:.78,depthWrite:false,side:THREE.DoubleSide}),8);
+  shadows.material.forceSinglePass=true;
   const sparks=new THREE.InstancedMesh(new THREE.OctahedronGeometry(1,0),
     new THREE.MeshBasicMaterial({color:0xffffff}),40);
   // Cubi magici: cubo giallo con "?" rosso su ogni faccia, luminoso.
@@ -1972,6 +2006,18 @@ export function createRenderer(canvas) {
   let lastRace=null,lastElapsed=0;
   const blue=linearColor('#80e4f0'),gold=linearColor('#ffd36f'),hot=linearColor('#fff2cb');
   const starColor=new THREE.Color(),sparkColor=new THREE.Color();
+  sparks.setColorAt(0,sparkColor);
+  sparks.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  const boxMasks=new Uint8Array(40),shotMasks=new Uint8Array(16);
+  const effects=[
+    [shadows,1.4],[sparks,.4],[boxMesh,1.6,boxMasks],[boxGlow,1.6,boxMasks],
+    [shotMesh,1.1,shotMasks],[bubbleMesh,1.43]
+  ].map(([mesh,radius,masks])=>({
+    mesh,radius,providedMasks:!!masks,masks:masks||new Uint8Array(mesh.instanceMatrix.count),
+    matrices:new Float32Array(mesh.instanceMatrix.array.length),
+    colors:mesh.instanceColor?new Float32Array(mesh.instanceColor.array.length):null,
+    matrixRange:{start:0,count:0},colorRange:{start:0,count:0},count:0
+  }));
   const previewRacers=[
     {index:0,color:'#ed745a',s:0,offset:0,speed:20,lateral:0,steer:0,drifting:false,charge:0,boost:0,loadout:{vehicle:'razzo'}},
     {index:1,color:'#57bec0',s:0,offset:0,speed:20,lateral:0,steer:0,drifting:false,charge:0,boost:0,loadout:{vehicle:'classico'}},
@@ -2048,11 +2094,9 @@ export function createRenderer(canvas) {
       }
     }
     for(let i=racers.length;i<kartObjects.length;i++) kartObjects[i].group.visible=false;
-    shadows.count=shadowCount; shadows.instanceMatrix.needsUpdate=true;
+    shadows.count=shadowCount;
     sparks.count=count; sparks.visible=count>0;
-    if(count) { sparks.instanceMatrix.needsUpdate=true; sparks.instanceColor.needsUpdate=true; }
     bubbleMesh.count=shields;
-    if(shields) bubbleMesh.instanceMatrix.needsUpdate=true;
   }
   function kartDetail(view) {
     const camera=cameras[view].position;
@@ -2095,10 +2139,53 @@ export function createRenderer(canvas) {
     camera.position.set(back.x+back.rx*off,back.y+8.1+Math.sin(time*.35)*.7,back.z+back.rz*off);
     look.set(ahead.x,ahead.y+1.0,ahead.z); camera.lookAt(look);
   }
-  function visible(x,y,z,r,views) {
+  function viewMask(x,y,z,r,views) {
     bounds.center.set(x,y,z); bounds.radius=r;
-    for(let i=0;i<views;i++) if(frusta[i].intersectsSphere(bounds)) return true;
-    return false;
+    let mask=0;
+    for(let i=0;i<views;i++) if(frusta[i].intersectsSphere(bounds)) mask|=1<<i;
+    return mask;
+  }
+  function captureEffects(views) {
+    for(const effect of effects) {
+      const {mesh,matrices,colors,masks,radius}=effect,array=mesh.instanceMatrix.array;
+      effect.count=mesh.count;
+      // Keep Three's transparent sort bounds based on the unfiltered instances.
+      if(mesh.boundingSphere===null && (mesh!==sparks||mesh.count)) mesh.computeBoundingSphere();
+      matrices.set(array);
+      if(colors) colors.set(mesh.instanceColor.array);
+      if(!effect.providedMasks) for(let i=0;i<effect.count;i++) {
+        const k=i*16;
+        masks[i]=viewMask(array[k+12],array[k+13],array[k+14],radius,views);
+      }
+    }
+  }
+  function updateEffectRange(attribute,range,count) {
+    range.count=count;
+    attribute.updateRanges[0]=range; attribute.updateRanges.length=1;
+    attribute.needsUpdate=true;
+  }
+  function compactEffects(view) {
+    const bit=1<<view,previous=view?bit>>1:0;
+    for(const effect of effects) {
+      const {mesh,masks,matrices,colors}=effect;
+      let changed=!previous;
+      if(!changed) for(let i=0;i<effect.count;i++) {
+        if(!!(masks[i]&bit)!==!!(masks[i]&previous)) { changed=true; break; }
+      }
+      if(!changed) continue;
+      const dest=mesh.instanceMatrix.array,colorDest=colors&&mesh.instanceColor.array;
+      let count=0;
+      for(let i=0;i<effect.count;i++) if(masks[i]&bit) {
+        for(let j=0;j<16;j++) dest[count*16+j]=matrices[i*16+j];
+        if(colors) for(let j=0;j<3;j++) colorDest[count*3+j]=colors[i*3+j];
+        count++;
+      }
+      mesh.count=count; mesh.visible=count>0;
+      if(count) {
+        updateEffectRange(mesh.instanceMatrix,effect.matrixRange,count*16);
+        if(colors) updateEffectRange(mesh.instanceColor,effect.colorRange,count*3);
+      }
+    }
   }
   function worldItems(race,time,views) {
     let count=0;
@@ -2109,14 +2196,15 @@ export function createRenderer(canvas) {
       const pulse=.5+.5*Math.sin(time*3.2+i*.7);
       const size=1.12+.06*Math.sin(time*3.4+i*.7), y=p.y+1.28+Math.sin(time*2.6+i*1.1)*.22;
       const x=p.x+p.rx*box.offset, z=p.z+p.rz*box.offset, yaw=time*1.25+i*.8;
-      if(!visible(x,y,z,1.6,views)) continue;
+      const mask=viewMask(x,y,z,1.6,views);
+      if(!mask) continue;
+      boxMasks[count]=mask;
       transform(boxMesh,count,x,y,z,yaw,size,size,size,.42);
       const glow=size*(1.15+.10*pulse);
       transform(boxGlow,count,x,y,z,yaw,glow,glow,glow,.42);
       count++;
     }
     boxMesh.count=boxGlow.count=count;
-    if(count) { boxMesh.instanceMatrix.needsUpdate=true; boxGlow.instanceMatrix.needsUpdate=true; }
     count=0;
     for(let i=0;i<race.hazards.length && i<24;i++) {
       const hazard=race.hazards[i];
@@ -2133,12 +2221,13 @@ export function createRenderer(canvas) {
       trackAt(shot.s,p);
       const size=shot.big?1.8:1.15,x=p.x+p.rx*shot.offset,z=p.z+p.rz*shot.offset;
       const y=p.y+1.0+Math.sin(time*7+i)*.12;
-      if(!visible(x,y,z,1.1,views)) continue;
+      const mask=viewMask(x,y,z,1.1,views);
+      if(!mask) continue;
+      shotMasks[count]=mask;
       transform(shotMesh,count,x,y,z,time*4+i,size,size,size);
       count++;
     }
     shotMesh.count=count;
-    if(count) shotMesh.instanceMatrix.needsUpdate=true;
   }
   const cineP={};
   function cinematicCamera(camera,race,cine,time) {
@@ -2200,9 +2289,10 @@ export function createRenderer(canvas) {
       frusta[i].setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
     }
     if(race) worldItems(race,time,views.length);
+    captureEffects(views.length);
     for(let i=0;i<views.length;i++) {
       const camera=cameras[i],{x,y,w,h}=viewports[i];
-      worldDetail(camera,views.length);
+      worldDetail(camera,views.length,frusta[i]);
       kartDetail(i);
       sky.position.copy(camera.position);
       decor.position.copy(camera.position);
@@ -2211,6 +2301,7 @@ export function createRenderer(canvas) {
       gl.setViewport(x,y,w,h);
       gl.setScissor(x,y,w,h);
       gl.setScissorTest(true);
+      compactEffects(i);
       gl.render(scene,camera);
     }
     gl.setScissorTest(false);
